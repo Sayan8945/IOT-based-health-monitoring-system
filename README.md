@@ -198,6 +198,7 @@ In your Vercel project (**Settings → Environment Variables**), set:
 `buildWebSocketUrl()` automatically upgrades `https://` to `wss://<your-service>.up.railway.app/ws/health`. Trigger a Vercel redeploy after saving variables so Vite bundles the new values.
 
 ### 7.3 Streaming ESP32 USB Telemetry to Railway
+Set `API_URL=https://<your-service>.up.railway.app/api/readings` (and optionally `DEVICE_AUTH_TOKEN`) in `server/.env`, or pass `--api-url` directly:
 ```bash
-python serial_bridge.py --port COM5 --baud 115200 --api-url https://<your-service>.up.railway.app/api/readings --device-token "<your DEVICE_AUTH_TOKEN>"
+python serial_bridge.py --port COM5 --baud 115200
 ```
