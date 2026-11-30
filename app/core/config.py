@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
 from pathlib import Path
+from typing import Tuple
+
+from app.models.settings import (
+    DEFAULT_CORS_ORIGIN_REGEX,
+    DEFAULT_CORS_ORIGINS,
+    Settings,
+)
 
 
 def _load_dotenv_once() -> None:
@@ -49,29 +55,29 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-@dataclass(frozen=True)
-class Settings:
-    """Runtime settings for MongoDB, telemetry ingestion, ML normalization, and WebSockets."""
+def _parse_cors_settings() -> Tuple[Tuple[str, ...], str]:
+    """Resolve allowed CORS origins and optional preview regex from env variables."""
+    raw_origins = os.getenv("CORS_ORIGINS")
+    raw_regex = os.getenv("CORS_ORIGIN_REGEX")
 
-    mongodb_uri: str = ""
-    mongodb_db_name: str = "smarthealth_iot"
-    mongodb_ttl_days: int = 30
-    mongodb_timeout_ms: int = 5000
-    device_auth_token: str = ""
-    ws_auth_token: str = ""
-    ecg_adc_max: int = 4095
-    ecg_mv_range: float = 3.3
-    telemetry_history_maxlen: int = 100
-    spo2_warning_threshold: float = 95.0
-    spo2_critical_threshold: float = 90.0
-    hr_high_threshold: float = 100.0
-    hr_low_threshold: float = 60.0
-    temp_high_threshold: float = 37.5
-    temp_low_threshold: float = 35.5
+    if raw_origins is not None and raw_origins.strip() != "":
+        origins = tuple(
+            item.strip().rstrip("/") for item in raw_origins.split(",") if item.strip()
+        )
+        if not origins:
+            origins = DEFAULT_CORS_ORIGINS
+        regex = raw_regex.strip() if raw_regex is not None else ""
+        return origins, regex
+
+    regex = (
+        raw_regex.strip() if raw_regex is not None else DEFAULT_CORS_ORIGIN_REGEX
+    )
+    return DEFAULT_CORS_ORIGINS, regex
 
 
 def get_settings() -> Settings:
     """Read current settings from environment variables."""
+    cors_origins, cors_origin_regex = _parse_cors_settings()
     return Settings(
         mongodb_uri=os.getenv("MONGODB_URI", "").strip(),
         mongodb_db_name=os.getenv("MONGODB_DB_NAME", "smarthealth_iot").strip() or "smarthealth_iot",
@@ -79,6 +85,9 @@ def get_settings() -> Settings:
         mongodb_timeout_ms=max(500, _env_int("MONGODB_TIMEOUT_MS", 5000)),
         device_auth_token=os.getenv("DEVICE_AUTH_TOKEN", "").strip(),
         ws_auth_token=os.getenv("WS_AUTH_TOKEN", "").strip(),
+        cors_origins=cors_origins,
+        cors_origin_regex=cors_origin_regex,
+        log_level=(os.getenv("LOG_LEVEL", "INFO").strip().upper() or "INFO"),
         ecg_adc_max=max(1, _env_int("ECG_ADC_MAX", 4095)),
         ecg_mv_range=max(0.1, _env_float("ECG_MV_RANGE", 3.3)),
         telemetry_history_maxlen=max(1, _env_int("TELEMETRY_HISTORY_MAXLEN", 100)),

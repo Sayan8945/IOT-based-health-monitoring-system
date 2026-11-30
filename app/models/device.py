@@ -1,9 +1,30 @@
-"""MongoDB document builder for ESP32 device registration records."""
+"""MongoDB document dataclass and builder for ESP32 device registration records."""
 
 from __future__ import annotations
 
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
+
+
+@dataclass
+class DeviceDocument:
+    """MongoDB document representation for a registered ESP32 hardware node."""
+
+    device_id: str
+    patient_name: Optional[str] = None
+    patient_id: Optional[str] = None
+    location: Optional[str] = None
+    firmware_version: Optional[str] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    status: str = "registered"
+    registered_at: str = ""
+    last_seen: str = ""
+    updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self) -> Dict[str, Any]:
+        """Serialize this device document into a MongoDB-ready dictionary."""
+        return asdict(self)
 
 
 def build_device_document(
@@ -18,15 +39,16 @@ def build_device_document(
 ) -> Dict[str, Any]:
     """Construct a device document suitable for MongoDB upsert."""
     ts = now or datetime.now(timezone.utc)
-    return {
-        "device_id": device_id,
-        "patient_name": patient_name,
-        "patient_id": patient_id,
-        "location": location,
-        "firmware_version": firmware_version,
-        "metadata": metadata or {},
-        "status": status,
-        "registered_at": ts.isoformat(),
-        "last_seen": ts.isoformat(),
-        "updated_at": ts,
-    }
+    iso_ts = ts.isoformat()
+    return DeviceDocument(
+        device_id=device_id,
+        patient_name=patient_name,
+        patient_id=patient_id,
+        location=location,
+        firmware_version=firmware_version,
+        metadata=dict(metadata) if metadata else {},
+        status=status,
+        registered_at=iso_ts,
+        last_seen=iso_ts,
+        updated_at=ts,
+    ).to_dict()

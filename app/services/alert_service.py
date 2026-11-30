@@ -13,9 +13,9 @@ class AlertService:
 
     @staticmethod
     def evaluate(
-        heart_rate: float,
-        spo2: float,
-        temperature: float,
+        heart_rate: Optional[float],
+        spo2: Optional[float],
+        temperature: Optional[float],
         leads_connected: bool,
         prediction: Optional[PredictionResponse] = None,
         settings: Optional[Settings] = None,
@@ -24,56 +24,59 @@ class AlertService:
         cfg = settings or get_settings()
         alerts: List[Dict[str, str]] = []
 
-        if spo2 < cfg.spo2_critical_threshold:
-            alerts.append(
-                {
-                    "severity": "critical",
-                    "category": "Vitals",
-                    "message": f"Critical low SpO2: {spo2:.1f}% (Threshold: {cfg.spo2_critical_threshold:.0f}%)",
-                }
-            )
-        elif spo2 < cfg.spo2_warning_threshold:
-            alerts.append(
-                {
-                    "severity": "warning",
-                    "category": "Vitals",
-                    "message": f"Low SpO2: {spo2:.1f}% (Threshold: {cfg.spo2_warning_threshold:.0f}%)",
-                }
-            )
+        if spo2 is not None:
+            if spo2 < cfg.spo2_critical_threshold:
+                alerts.append(
+                    {
+                        "severity": "critical",
+                        "category": "Vitals",
+                        "message": f"Critical low SpO2: {spo2:.1f}% (Threshold: {cfg.spo2_critical_threshold:.0f}%)",
+                    }
+                )
+            elif spo2 < cfg.spo2_warning_threshold:
+                alerts.append(
+                    {
+                        "severity": "warning",
+                        "category": "Vitals",
+                        "message": f"Low SpO2: {spo2:.1f}% (Threshold: {cfg.spo2_warning_threshold:.0f}%)",
+                    }
+                )
 
-        if heart_rate > cfg.hr_high_threshold:
-            alerts.append(
-                {
-                    "severity": "warning",
-                    "category": "Vitals",
-                    "message": f"High heart rate: {heart_rate:.0f} BPM (Threshold: {cfg.hr_high_threshold:.0f} BPM)",
-                }
-            )
-        elif heart_rate < cfg.hr_low_threshold:
-            alerts.append(
-                {
-                    "severity": "warning",
-                    "category": "Vitals",
-                    "message": f"Low heart rate: {heart_rate:.0f} BPM (Threshold: {cfg.hr_low_threshold:.0f} BPM)",
-                }
-            )
+        if heart_rate is not None:
+            if heart_rate > cfg.hr_high_threshold:
+                alerts.append(
+                    {
+                        "severity": "warning",
+                        "category": "Vitals",
+                        "message": f"High heart rate: {heart_rate:.0f} BPM (Threshold: {cfg.hr_high_threshold:.0f} BPM)",
+                    }
+                )
+            elif heart_rate < cfg.hr_low_threshold:
+                alerts.append(
+                    {
+                        "severity": "warning",
+                        "category": "Vitals",
+                        "message": f"Low heart rate: {heart_rate:.0f} BPM (Threshold: {cfg.hr_low_threshold:.0f} BPM)",
+                    }
+                )
 
-        if temperature > cfg.temp_high_threshold:
-            alerts.append(
-                {
-                    "severity": "warning",
-                    "category": "Vitals",
-                    "message": f"High temperature: {temperature:.1f} °C (Threshold: {cfg.temp_high_threshold:.1f} °C)",
-                }
-            )
-        elif temperature < cfg.temp_low_threshold:
-            alerts.append(
-                {
-                    "severity": "warning",
-                    "category": "Vitals",
-                    "message": f"Low temperature: {temperature:.1f} °C (Threshold: {cfg.temp_low_threshold:.1f} °C)",
-                }
-            )
+        if temperature is not None:
+            if temperature > cfg.temp_high_threshold:
+                alerts.append(
+                    {
+                        "severity": "warning",
+                        "category": "Vitals",
+                        "message": f"High temperature: {temperature:.1f} °C (Threshold: {cfg.temp_high_threshold:.1f} °C)",
+                    }
+                )
+            elif temperature < cfg.temp_low_threshold:
+                alerts.append(
+                    {
+                        "severity": "warning",
+                        "category": "Vitals",
+                        "message": f"Low temperature: {temperature:.1f} °C (Threshold: {cfg.temp_low_threshold:.1f} °C)",
+                    }
+                )
 
         if not leads_connected:
             alerts.append(

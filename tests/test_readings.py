@@ -208,3 +208,61 @@ def test_ws_token_auth_when_configured(client, monkeypatch):
     with client.websocket_connect("/ws/health?token=ws-secret") as websocket:
         websocket.send_text('{"type": "ping"}')
         assert websocket.receive_json() == {"type": "pong"}
+
+
+def test_partial_disconnected_sensors_and_device_offline_broadcast(client):
+    """Partial/disconnected sensors are accepted and /status broadcasts immediate offline state."""
+    with client.websocket_connect("/ws/health") as websocket:
+        res = client.post(
+            "/api/readings",
+            json={
+                "device_id": "ESP32_PARTIAL",
+                "heart_rate": None,
+                "spo2": 0,
+                "temperature": -127.0,
+                "ecg_samples": [2040, 2100, 2600, 1900, 2050],
+                "leads_connected": True,
+                "sensors": {
+                    "pulse_oximeter": False,
+                    "temp_probe": False,
+                    "ecg": True,
+                },
+            },
+        )
+        assert res.status_code == 200
+        ws_msg = websocket.receive_json()
+        assert ws_msg["device_status"] == "online"
+        assert ws_msg["heart_rate"] is None
+        assert ws_msg["spo2"] is None
+        assert ws_msg["temperature"] is None
+        assert "latency_ms" in ws_msg
+        assert ws_msg["sensors"] == {
+            "pulse_oximeter": False,
+            "temp_probe": False,
+            "ecg": True,
+        }
+
+        off_res = client.post(
+            "/api/devices/ESP32_PARTIAL/status",
+            json={
+                "status": "offline",
+                "sensors": {
+                    "pulse_oximeter": False,
+                    "temp_probe": False,
+                    "ecg": False,
+                },
+                "leads_connected": False,
+                "reason": "ESP32 USB unplugged (COM5)",
+            },
+        )
+        assert off_res.status_code == 200
+        off_msg = websocket.receive_json()
+        assert off_msg["device_id"] == "ESP32_PARTIAL"
+        assert off_msg["device_status"] == "offline"
+        assert off_msg["ecg_signal_quality"] == "No signal"
+        assert off_msg["sensors"] == {
+            "pulse_oximeter": False,
+            "temp_probe": False,
+            "ecg": False,
+        }
+        assert any("unplugged" in a["message"].lower() for a in off_msg["alerts"])
