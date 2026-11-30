@@ -6,7 +6,13 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import build_cors_kwargs, create_app
-from serial_bridge import derive_status_url, normalize_readings_url
+from serial_bridge import (
+    DEFAULT_API_URL,
+    SerialTelemetryBridge,
+    derive_status_url,
+    get_default_api_url,
+    normalize_readings_url,
+)
 
 
 def test_default_cors_allows_vercel_and_local_dev(monkeypatch):
@@ -86,3 +92,16 @@ def test_serial_bridge_normalizes_railway_urls():
         derive_status_url("https://smarthealth-backend.up.railway.app", "ESP32_001")
         == "https://smarthealth-backend.up.railway.app/api/devices/ESP32_001/status"
     )
+
+
+def test_serial_bridge_reads_api_url_from_env(monkeypatch):
+    """serial_bridge defaults to API_URL from env/.env without hardcoding remote URLs."""
+    monkeypatch.delenv("API_URL", raising=False)
+    assert get_default_api_url() == DEFAULT_API_URL
+    assert normalize_readings_url("") == DEFAULT_API_URL
+    assert SerialTelemetryBridge().api_url == DEFAULT_API_URL
+
+    monkeypatch.setenv("API_URL", "custom-backend.up.railway.app")
+    assert get_default_api_url() == "custom-backend.up.railway.app"
+    assert normalize_readings_url("") == "https://custom-backend.up.railway.app/api/readings"
+    assert SerialTelemetryBridge().api_url == "https://custom-backend.up.railway.app/api/readings"

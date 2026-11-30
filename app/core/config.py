@@ -79,6 +79,8 @@ def get_settings() -> Settings:
     """Read current settings from environment variables."""
     cors_origins, cors_origin_regex = _parse_cors_settings()
     return Settings(
+        api_url=os.getenv("API_URL", "http://127.0.0.1:8000/api/readings").strip()
+        or "http://127.0.0.1:8000/api/readings",
         mongodb_uri=os.getenv("MONGODB_URI", "").strip(),
         mongodb_db_name=os.getenv("MONGODB_DB_NAME", "smarthealth_iot").strip() or "smarthealth_iot",
         mongodb_ttl_days=max(1, _env_int("MONGODB_TTL_DAYS", 30)),

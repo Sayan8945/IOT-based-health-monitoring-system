@@ -19,6 +19,7 @@ DEFAULT_CORS_ORIGIN_REGEX = r"^https://[a-zA-Z0-9-]+\.vercel\.app$"
 class Settings:
     """Runtime settings for MongoDB, telemetry ingestion, ML normalization, and WebSockets."""
 
+    api_url: str = "http://127.0.0.1:8000/api/readings"
     mongodb_uri: str = ""
     mongodb_db_name: str = "smarthealth_iot"
     mongodb_ttl_days: int = 30

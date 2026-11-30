@@ -34,7 +34,10 @@ _SERVER_ROOT = str(Path(__file__).resolve().parent)
 if _SERVER_ROOT not in sys.path:
     sys.path.insert(0, _SERVER_ROOT)
 
+from app.core.config import get_settings
 from app.models.serial_sample import SerialSample
+
+DEFAULT_API_URL = "http://127.0.0.1:8000/api/readings"
 
 try:
     import serial
@@ -241,11 +244,16 @@ def resolve_serial_port(requested_port: str) -> str:
     raise RuntimeError("No serial COM ports detected.")
 
 
+def get_default_api_url() -> str:
+    """Return configured API_URL from environment/.env, falling back to local FastAPI."""
+    return get_settings().api_url or DEFAULT_API_URL
+
+
 def normalize_readings_url(raw_url: str) -> str:
     """Normalize a local or remote Railway base URL into a full /api/readings URL."""
     cleaned = raw_url.strip().rstrip("/")
     if not cleaned:
-        return "http://127.0.0.1:8000/api/readings"
+        cleaned = get_default_api_url().strip().rstrip("/") or DEFAULT_API_URL
     if not cleaned.startswith(("http://", "https://")):
         scheme = (
             "http://"
@@ -270,7 +278,7 @@ class SerialTelemetryBridge:
 
     def __init__(
         self,
-        api_url: str = "http://127.0.0.1:8000/api/readings",
+        api_url: Optional[str] = None,
         device_id: str = "ESP32_001",
         device_token: str = "",
         batch_size: int = 50,
@@ -278,7 +286,7 @@ class SerialTelemetryBridge:
         pulse_ox_connected: bool = False,
         temp_probe_connected: bool = False,
     ) -> None:
-        self.api_url = api_url
+        self.api_url = normalize_readings_url(api_url or get_default_api_url())
         self.device_id = device_id
         self.device_token = device_token
         self.batch_size = max(1, batch_size)
@@ -438,9 +446,10 @@ def run_bridge(args: argparse.Namespace) -> None:
             "pyserial is not installed. Run: .\\.venv\\Scripts\\pip.exe install pyserial"
         )
 
-    api_url = normalize_readings_url(args.api_url)
+    settings = get_settings()
+    api_url = normalize_readings_url(args.api_url or settings.api_url)
     headers: Dict[str, str] = {}
-    token = args.device_token or os.getenv("DEVICE_AUTH_TOKEN", "").strip()
+    token = args.device_token or settings.device_auth_token
     if token:
         headers["X-Device-Token"] = token
 
@@ -572,8 +581,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--baud", type=int, default=115200, help="Serial baud rate")
     parser.add_argument(
         "--api-url",
-        default=os.getenv("API_URL", "http://127.0.0.1:8000/api/readings"),
-        help="FastAPI backend base URL or /api/readings endpoint (or set API_URL env var)",
+        default=None,
+        help="FastAPI backend base URL or /api/readings endpoint (defaults to API_URL in env/.env or http://127.0.0.1:8000/api/readings)",
     )
     parser.add_argument(
         "--timeout",
