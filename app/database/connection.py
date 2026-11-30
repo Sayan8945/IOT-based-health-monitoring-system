@@ -64,11 +64,24 @@ class DatabaseManager:
             return False
 
         try:
-            client = AsyncMongoClient(
-                settings.mongodb_uri,
-                serverSelectionTimeoutMS=settings.mongodb_timeout_ms,
-                connectTimeoutMS=settings.mongodb_timeout_ms,
-            )
+            client_kwargs: dict[str, Any] = {
+                "serverSelectionTimeoutMS": settings.mongodb_timeout_ms,
+                "connectTimeoutMS": settings.mongodb_timeout_ms,
+            }
+            lower_uri = settings.mongodb_uri.lower()
+            if (
+                lower_uri.startswith("mongodb+srv://")
+                or "tls=true" in lower_uri
+                or "ssl=true" in lower_uri
+            ) and "tlscafile" not in lower_uri:
+                try:
+                    import certifi
+
+                    client_kwargs["tlsCAFile"] = certifi.where()
+                except ImportError:
+                    pass
+
+            client = AsyncMongoClient(settings.mongodb_uri, **client_kwargs)
             await client.admin.command("ping")
             db = client[settings.mongodb_db_name]
             await ensure_indexes(db, ttl_days=settings.mongodb_ttl_days)

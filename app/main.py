@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from typing import Any, Dict
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.devices import router as devices_router
 from app.api.readings import router as readings_router
+from app.core.config import Settings, get_settings
 from app.database.connection import get_db_manager
 from app.services.reading_service import ReadingService
 from app.websocket.manager import get_ws_manager
@@ -22,6 +25,39 @@ except ImportError as exc:
     predictions_router = None
     PredictionService = None
     logger.warning("ML predictions router disabled (missing dependencies): %s", exc)
+
+
+def _configure_logging(level_name: str) -> None:
+    """Configure stdout logging if no root handlers are initialized yet."""
+    level = getattr(logging, level_name, logging.INFO)
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=level,
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        )
+    else:
+        logging.getLogger().setLevel(level)
+
+
+def build_cors_kwargs(settings: Settings) -> Dict[str, Any]:
+    """Build spec-compliant CORSMiddleware keyword arguments from settings."""
+    if "*" in settings.cors_origins:
+        return {
+            "allow_origins": ["*"],
+            "allow_credentials": False,
+            "allow_methods": ["*"],
+            "allow_headers": ["*"],
+        }
+
+    kwargs: Dict[str, Any] = {
+        "allow_origins": list(settings.cors_origins),
+        "allow_credentials": True,
+        "allow_methods": ["*"],
+        "allow_headers": ["*"],
+    }
+    if settings.cors_origin_regex:
+        kwargs["allow_origin_regex"] = settings.cors_origin_regex
+    return kwargs
 
 
 @asynccontextmanager
@@ -39,37 +75,40 @@ async def lifespan(app: FastAPI):
         await db_manager.disconnect()
 
 
-app = FastAPI(
-    title="SmartHealth IoT Telemetry Server",
-    description="Real-time IoT telemetry ingestion, clinical threshold evaluation, and ML anomaly inference.",
-    version="1.0.0",
-    lifespan=lifespan,
-)
+def create_app() -> FastAPI:
+    """Create and configure the FastAPI application instance."""
+    settings = get_settings()
+    _configure_logging(settings.log_level)
 
-# Configure CORS for React dashboard communication
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    application = FastAPI(
+        title="SmartHealth IoT Telemetry Server",
+        description="Real-time IoT telemetry ingestion, clinical threshold evaluation, and ML anomaly inference.",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
 
-# Register API Routers
-if predictions_router is not None:
-    app.include_router(predictions_router)
-app.include_router(readings_router)
-app.include_router(devices_router)
+    application.add_middleware(CORSMiddleware, **build_cors_kwargs(settings))
+
+    if predictions_router is not None:
+        application.include_router(predictions_router)
+    application.include_router(readings_router)
+    application.include_router(devices_router)
+
+    @application.get("/", tags=["Health Check"])
+    @application.get("/api/health", tags=["Health Check"])
+    async def root():
+        """Server status health check."""
+        db_connected = get_db_manager().is_connected
+        return {
+            "status": "healthy",
+            "service": "SmartHealth IoT Telemetry & ML Ingestion Server",
+            "version": "1.0.0",
+            "database": "connected" if db_connected else "in-memory",
+            "ml_ready": PredictionService is not None,
+            "ws_clients": get_ws_manager().active_count,
+        }
+
+    return application
 
 
-@app.get("/", tags=["Health Check"])
-@app.get("/api/health", tags=["Health Check"])
-async def root():
-    """Server status health check."""
-    db_connected = get_db_manager().is_connected
-    return {
-        "status": "healthy",
-        "service": "SmartHealth IoT Telemetry & ML Ingestion Server",
-        "version": "1.0.0",
-        "database": "connected" if db_connected else "in-memory",
-    }
+app = create_app()
