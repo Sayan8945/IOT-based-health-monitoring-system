@@ -1,13 +1,28 @@
-"""MongoDB document model helpers."""
+"""Domain dataclasses and MongoDB document model helpers."""
 
-from app.models.device import build_device_document
+from app.models.device import DeviceDocument, build_device_document
 from app.models.health_reading import (
+    AlertDocument,
+    VitalsDocument,
     build_alert_documents,
     build_vitals_document,
     serialize_mongo_doc,
 )
+from app.models.serial_sample import SerialSample
+from app.models.settings import (
+    DEFAULT_CORS_ORIGIN_REGEX,
+    DEFAULT_CORS_ORIGINS,
+    Settings,
+)
 
 __all__ = [
+    "AlertDocument",
+    "DEFAULT_CORS_ORIGIN_REGEX",
+    "DEFAULT_CORS_ORIGINS",
+    "DeviceDocument",
+    "SerialSample",
+    "Settings",
+    "VitalsDocument",
     "build_alert_documents",
     "build_device_document",
     "build_vitals_document",
