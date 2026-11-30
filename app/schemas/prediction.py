@@ -5,8 +5,20 @@ Adheres strictly to the frontend React contract required by MLAnalysisCard.jsx.
 
 from __future__ import annotations
 
-from typing import Dict, Literal
+from typing import List, Literal, Optional
 from pydantic import BaseModel, Field
+
+
+class TelemetryEvaluationRequest(BaseModel):
+    """Payload to evaluate physiological signals against the ML model."""
+
+    heart_rate: float = Field(..., ge=20.0, le=250.0, description="Heart rate in bpm")
+    spo2: float = Field(..., ge=50.0, le=100.0, description="Arterial blood oxygen percentage")
+    temperature: float = Field(..., ge=30.0, le=45.0, description="Body temperature in Celsius")
+    ecg_samples: Optional[List[float]] = Field(
+        default=None, description="50-point 100 Hz ECG buffer"
+    )
+    leads_connected: bool = Field(default=True, description="True if AD8232 leads are connected")
 
 
 class TrendMetric(BaseModel):

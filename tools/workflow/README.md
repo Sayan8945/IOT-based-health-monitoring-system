@@ -11,7 +11,7 @@ This folder tracks what has already been completed and what still needs to be bu
 
 - [`update_tracker.py`](update_tracker.py) — Python script that automatically scans the codebase and updates the CSV, Excel, and TXT tracker files. Run with:
   ```bash
-  python "Workflow Folder/update_tracker.py"
+  python tools/workflow/update_tracker.py
   ```
 - [`things_to_be_done.xlsx`](things_to_be_done.xlsx) — Simple Excel tracker with `Checklist` and `Overview` sheets.
 - [`things_to_be_done.csv`](things_to_be_done.csv) — CSV export of the `Checklist` table.
@@ -24,7 +24,7 @@ This folder tracks what has already been completed and what still needs to be bu
 
 ### Hardware & Real Data
 1. **ECG hardware setup** — Built and tested the ECG sensor circuit (`ESP32` + `AD8232`).
-2. **Collect 4 people's ECG samples** — Collected real ECG sample recordings and plots in `sample_data_and_plots/` (`txt_data/`, `csv_data/`, `plots/`).
+2. **Collect 4 people's ECG samples** — Collected real ECG sample recordings and plots in `tools/ecg_analysis/` (`txt_data/`, `csv_data/`, `plots/`).
 
 ### Setup, Security & Database
 3. **Environment config & database packages** — Populated `.env.example`, implemented `app/core/config.py`, and added `pymongo[srv]` to `requirements.txt`.

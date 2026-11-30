@@ -15,6 +15,9 @@ htmlcov/
 .vscode/
 .idea/
 tests/
+bridge/
+tools/
+plot scripts/
 sample_data_and_plots/
 Workflow Folder/
 README.md

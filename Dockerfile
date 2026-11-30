@@ -17,7 +17,6 @@ RUN pip install --upgrade pip \
 
 COPY app ./app
 COPY ml ./ml
-COPY serial_bridge.py ./serial_bridge.py
 
 RUN addgroup --system appgroup \
     && adduser --system --ingroup appgroup appuser \

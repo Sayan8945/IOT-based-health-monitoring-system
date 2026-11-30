@@ -1,5 +1,6 @@
 """Domain dataclasses and MongoDB document model helpers."""
 
+from app.models.base import BaseDocumentModel
 from app.models.device import DeviceDocument, build_device_document
 from app.models.health_reading import (
     AlertDocument,
@@ -17,6 +18,7 @@ from app.models.settings import (
 
 __all__ = [
     "AlertDocument",
+    "BaseDocumentModel",
     "DEFAULT_CORS_ORIGIN_REGEX",
     "DEFAULT_CORS_ORIGINS",
     "DeviceDocument",

@@ -6,9 +6,11 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from app.models.base import BaseDocumentModel
+
 
 @dataclass
-class DeviceDocument:
+class DeviceDocument(BaseDocumentModel):
     """MongoDB document representation for a registered ESP32 hardware node."""
 
     device_id: str
