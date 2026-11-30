@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Deque, Dict, List, Optional
 
@@ -19,7 +20,11 @@ from app.models.health_reading import (
     build_vitals_document,
     serialize_mongo_doc,
 )
-from app.schemas.health_reading import HealthReadingIn, ReadingIngestResponse
+from app.schemas.health_reading import (
+    DeviceStatusUpdateIn,
+    HealthReadingIn,
+    ReadingIngestResponse,
+)
 from app.services.alert_service import AlertService
 from app.websocket.manager import ConnectionManager, get_ws_manager
 
@@ -211,11 +216,14 @@ class ReadingService:
         service = self._get_prediction_service()
         if service is None:
             return None
+        hr_val = reading.heart_rate if reading.heart_rate is not None else 72.0
+        spo2_val = reading.spo2 if reading.spo2 is not None else 98.0
+        temp_val = reading.temperature if reading.temperature is not None else 36.8
         try:
             return service.predict(
-                heart_rate=reading.heart_rate,
-                spo2=reading.spo2,
-                temperature=reading.temperature,
+                heart_rate=hr_val,
+                spo2=spo2_val,
+                temperature=temp_val,
                 ecg_samples=ecg_mv,
                 leads_connected=leads_connected,
             )
@@ -228,14 +236,17 @@ class ReadingService:
         reading: HealthReadingIn, leads_connected: bool
     ) -> Dict[str, Any]:
         """Build a neutral ML summary when ML inference is unavailable."""
-        rr_interval = int(round(60000.0 / max(30.0, min(220.0, reading.heart_rate))))
+        hr_val = reading.heart_rate if reading.heart_rate is not None else 72.0
+        spo2_val = reading.spo2 if reading.spo2 is not None else 98.0
+        temp_val = reading.temperature if reading.temperature is not None else 36.8
+        rr_interval = int(round(60000.0 / max(30.0, min(220.0, hr_val))))
         rhythm = (
             "Leads Disconnected"
             if not leads_connected
             else (
                 "Sinus Tachycardia"
-                if reading.heart_rate > 105.0
-                else ("Sinus Bradycardia" if reading.heart_rate < 50.0 else "Normal Sinus Rhythm")
+                if hr_val > 105.0
+                else ("Sinus Bradycardia" if hr_val < 50.0 else "Normal Sinus Rhythm")
             )
         )
         return {
@@ -255,10 +266,10 @@ class ReadingService:
                 "rrVariance": 0,
             },
             "features": {
-                "meanHr": round(reading.heart_rate, 1),
+                "meanHr": round(hr_val, 1),
                 "stdHr": 0.0,
-                "meanSpo2": round(reading.spo2, 1),
-                "meanTemp": round(reading.temperature, 2),
+                "meanSpo2": round(spo2_val, 1),
+                "meanTemp": round(temp_val, 2),
                 "deltaTemp": 0.0,
                 "rmsEcg": 0.0,
             },
@@ -274,6 +285,7 @@ class ReadingService:
         timestamp_iso: str,
         prediction: Optional["PredictionResponse"],
         alerts: List[Dict[str, str]],
+        processing_latency_ms: float = 0.0,
     ) -> Dict[str, Any]:
         """Format telemetry + ML inference to match the React useTelemetry.js contract."""
         sensors = reading.resolved_sensors
@@ -295,10 +307,16 @@ class ReadingService:
 
         return {
             "device_id": reading.device_id,
+            "device_status": "online",
             "timestamp": timestamp_iso,
-            "heart_rate": round(reading.heart_rate, 1),
-            "spo2": round(reading.spo2, 1),
-            "temperature": round(reading.temperature, 2),
+            "latency_ms": round(processing_latency_ms, 1),
+            "heart_rate": round(reading.heart_rate, 1)
+            if reading.heart_rate is not None
+            else None,
+            "spo2": round(reading.spo2, 1) if reading.spo2 is not None else None,
+            "temperature": round(reading.temperature, 2)
+            if reading.temperature is not None
+            else None,
             "leads_connected": leads_connected,
             "ecg_signal_quality": signal_quality,
             "ecg_samples": ecg_mv,
@@ -364,6 +382,7 @@ class ReadingService:
         self, reading: HealthReadingIn
     ) -> ReadingIngestResponse:
         """Process an incoming ESP32 reading, broadcast to WebSockets, and persist to MongoDB."""
+        t_start = time.perf_counter()
         leads_connected = reading.resolved_leads_connected
         ecg_mv = self.normalize_ecg_samples(reading.ecg_samples)
         signal_quality = self.compute_signal_quality(leads_connected, ecg_mv)
@@ -377,6 +396,7 @@ class ReadingService:
             leads_connected=leads_connected,
             prediction=prediction,
         )
+        processing_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
 
         ws_payload = self.build_ws_payload(
             reading=reading,
@@ -386,6 +406,7 @@ class ReadingService:
             timestamp_iso=timestamp_iso,
             prediction=prediction,
             alerts=alerts,
+            processing_latency_ms=processing_latency_ms,
         )
 
         self._history.append(ws_payload)
@@ -417,3 +438,90 @@ class ReadingService:
             is_anomaly=ws_payload["anomaly"],
             alerts=alerts,
         )
+
+    async def broadcast_device_status(
+        self,
+        device_id: str,
+        status_update: DeviceStatusUpdateIn,
+    ) -> Dict[str, Any]:
+        """Broadcast an immediate hardware online/offline sensor status update."""
+        now = datetime.now(timezone.utc)
+        timestamp_iso = status_update.timestamp or now.isoformat()
+        sensors = status_update.sensors
+        is_offline = status_update.status == "offline"
+
+        alerts: List[Dict[str, str]] = []
+        if is_offline:
+            alerts.append(
+                {
+                    "severity": "warning",
+                    "category": "Hardware",
+                    "message": status_update.reason
+                    or f"Device {device_id} disconnected",
+                }
+            )
+
+        ws_payload: Dict[str, Any] = {
+            "device_id": device_id,
+            "device_status": status_update.status,
+            "timestamp": timestamp_iso,
+            "latency_ms": 0.0,
+            "heart_rate": None,
+            "spo2": None,
+            "temperature": None,
+            "leads_connected": False if is_offline else status_update.leads_connected,
+            "ecg_signal_quality": (
+                "No signal"
+                if is_offline
+                else ("Good" if status_update.leads_connected else "Leads Off")
+            ),
+            "ecg_samples": [],
+            "sensors": {
+                "pulse_oximeter": False if is_offline else sensors.pulse_oximeter,
+                "temp_probe": False if is_offline else sensors.temp_probe,
+                "ecg": False if is_offline else sensors.ecg,
+            },
+            "alerts": alerts,
+        }
+
+        self._latest_payload = ws_payload
+        for alert in alerts:
+            self._alerts_history.append(
+                {
+                    "device_id": device_id,
+                    "timestamp": timestamp_iso,
+                    **alert,
+                }
+            )
+
+        clients_notified = await self._ws_manager.broadcast_json(ws_payload)
+
+        db = self._db_manager.database
+        if db is not None:
+            try:
+                await get_devices_collection(db).update_one(
+                    {"device_id": device_id},
+                    {
+                        "$set": {
+                            "status": status_update.status,
+                            "last_seen": timestamp_iso,
+                            "updated_at": now,
+                        },
+                        "$setOnInsert": {
+                            "device_id": device_id,
+                            "registered_at": timestamp_iso,
+                            "metadata": {},
+                        },
+                    },
+                    upsert=True,
+                )
+            except Exception as exc:
+                logger.warning("MongoDB device status update failed: %s", exc)
+
+        return {
+            "status": "success",
+            "device_id": device_id,
+            "device_status": status_update.status,
+            "timestamp": timestamp_iso,
+            "clients_notified": clients_notified,
+        }

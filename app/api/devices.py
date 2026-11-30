@@ -13,6 +13,8 @@ from app.database.connection import DatabaseManager, get_db_manager
 from app.models.device import build_device_document
 from app.models.health_reading import serialize_mongo_doc
 from app.schemas.device import DeviceOut, DeviceRegisterIn
+from app.schemas.health_reading import DeviceStatusUpdateIn
+from app.services.reading_service import ReadingService
 
 router = APIRouter(prefix="/api/devices", tags=["Devices"])
 
@@ -127,3 +129,25 @@ async def get_device(
             detail=f"Device '{device_id}' not found",
         )
     return DeviceOut(**serialize_mongo_doc(doc))
+
+
+@router.post(
+    "/{device_id}/status",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(verify_device_token)],
+    summary="Update device online/offline and real-time sensor connectivity",
+)
+async def update_device_status(
+    device_id: str,
+    payload: DeviceStatusUpdateIn,
+) -> Dict[str, Any]:
+    """Broadcast immediate hardware disconnect/sensor-state update over WebSockets."""
+    if device_id in _memory_devices:
+        _memory_devices[device_id]["status"] = payload.status
+        _memory_devices[device_id]["last_seen"] = (
+            payload.timestamp or datetime.now(timezone.utc).isoformat()
+        )
+    return await ReadingService.get_instance().broadcast_device_status(
+        device_id=device_id,
+        status_update=payload,
+    )
