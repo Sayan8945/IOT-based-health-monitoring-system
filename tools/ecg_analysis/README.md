@@ -7,7 +7,7 @@ Dedicated folder for raw `.txt` sensor logs, millisecond-timestamped `.csv` data
 ## Folder Structure
 
 ```text
-sample_data_and_plots/
+tools/ecg_analysis/
 ├── txt_data/      # Put raw ESP32 / Serial Monitor .txt logs here
 ├── csv_data/      # Converted .csv files (milliseconds, amplitude, voltage_mv)
 ├── plots/         # Generated .png waveform images & .xlsx Excel charts
@@ -19,7 +19,7 @@ sample_data_and_plots/
 
 ## Quick Commands
 
-Run these from inside `server/sample_data_and_plots/` (or prefix with `sample_data_and_plots\` from `server/`):
+Run these from inside `server/tools/ecg_analysis/` (or prefix with `tools/ecg_analysis/` from `server/`):
 
 ### 1. Convert `.txt` logs to `.csv` (adds `milliseconds` + `voltage_mv`)
 ```bash

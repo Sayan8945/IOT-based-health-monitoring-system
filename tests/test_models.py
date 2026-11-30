@@ -13,6 +13,7 @@ import pytest
 from app.core.config import Settings as ConfigSettings
 from app.models import (
     AlertDocument,
+    BaseDocumentModel,
     DeviceDocument,
     SerialSample,
     Settings,
@@ -22,16 +23,23 @@ from app.models import (
     build_vitals_document,
     serialize_mongo_doc,
 )
-from serial_bridge import SerialSample as BridgeSerialSample
+from bridge.base import BaseTelemetryBridge
+from bridge.serial_bridge import SerialSample as BridgeSerialSample
+from bridge.serial_bridge import SerialTelemetryBridge
 
 
 def test_reexport_identity_and_dataclass_membership():
-    """Re-exported classes in serial_bridge and core.config point to app.models classes."""
+    """Re-exported classes in bridge.serial_bridge and core.config point to app.models classes."""
     assert BridgeSerialSample is SerialSample
     assert ConfigSettings is Settings
 
     for cls in (SerialSample, Settings, DeviceDocument, VitalsDocument, AlertDocument):
         assert dataclasses.is_dataclass(cls)
+
+    for doc_cls in (DeviceDocument, VitalsDocument, AlertDocument):
+        assert issubclass(doc_cls, BaseDocumentModel)
+
+    assert issubclass(SerialTelemetryBridge, BaseTelemetryBridge)
 
 
 def test_serial_sample_mutable_defaults_isolated():
@@ -127,3 +135,17 @@ def test_app_models_imports_without_fastapi_or_pymongo():
         check=False,
     )
     assert res.returncode == 0, res.stderr
+
+
+def test_abstract_base_classes_and_schema_exports():
+    """BaseDocumentModel and BaseTelemetryBridge are abstract, and prediction schema exports cleanly."""
+    from app.schemas import TelemetryEvaluationRequest
+
+    with pytest.raises(TypeError):
+        BaseDocumentModel()  # type: ignore[abstract]
+
+    with pytest.raises(TypeError):
+        BaseTelemetryBridge()  # type: ignore[abstract]
+
+    req = TelemetryEvaluationRequest(heart_rate=74.0, spo2=98.2, temperature=36.8)
+    assert req.heart_rate == 74.0

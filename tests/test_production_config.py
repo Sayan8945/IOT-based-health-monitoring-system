@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
 from app.main import build_cors_kwargs, create_app
-from serial_bridge import (
+from bridge.serial_bridge import (
     DEFAULT_API_URL,
     SerialTelemetryBridge,
     derive_status_url,
@@ -87,6 +87,10 @@ def test_serial_bridge_normalizes_railway_urls():
     assert (
         normalize_readings_url("127.0.0.1:8000")
         == "http://127.0.0.1:8000/api/readings"
+    )
+    assert (
+        normalize_readings_url("https://smarthealth-backend.up.railway.app/api/readings/latest")
+        == "https://smarthealth-backend.up.railway.app/api/readings"
     )
     assert (
         derive_status_url("https://smarthealth-backend.up.railway.app", "ESP32_001")

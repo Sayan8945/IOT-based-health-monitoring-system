@@ -65,32 +65,62 @@ Patient ──> Sensors (MAX30102, DS18B20, AD8232)
 
 ```
 server/
-├── app/
+├── app/                              # Production FastAPI Server (Railway)
 │   ├── api/
-│   │   └── predictions.py         # FastAPI router for ML predictions
+│   │   ├── devices.py                # Device registration & online/offline status APIs
+│   │   ├── predictions.py            # FastAPI router for ML predictions
+│   │   └── readings.py               # Telemetry ingestion, history & WebSocket streams
+│   ├── core/
+│   │   ├── config.py                 # .env & environment variable loader
+│   │   └── security.py               # X-Device-Token & WebSocket token guards
+│   ├── database/
+│   │   ├── collections.py            # MongoDB collection helpers & TTL/compound indexes
+│   │   └── connection.py             # AsyncMongoClient lifecycle with in-memory fallback
+│   ├── models/
+│   │   ├── base.py                   # BaseDocumentModel ABC
+│   │   ├── device.py                 # DeviceDocument dataclass & builder
+│   │   ├── health_reading.py         # VitalsDocument & AlertDocument dataclasses
+│   │   ├── serial_sample.py          # SerialSample dataclass
+│   │   └── settings.py               # Immutable Settings dataclass
 │   ├── schemas/
-│   │   └── prediction.py          # Pydantic schemas (100% React contract compliant)
+│   │   ├── device.py                 # Pydantic device contracts
+│   │   ├── health_reading.py         # Pydantic ingestion & alert contracts
+│   │   └── prediction.py             # Pydantic ML request/response contracts
 │   ├── services/
-│   │   └── prediction_service.py  # Fast in-memory inference singleton
-│   └── main.py                    # Application entrypoint & CORS middleware
+│   │   ├── alert_service.py          # Vital threshold & anomaly alert evaluation
+│   │   ├── prediction_service.py     # Fast in-memory ML inference singleton
+│   │   └── reading_service.py        # Normalization, broadcast & MongoDB persistence
+│   ├── websocket/
+│   │   └── manager.py                # Async WebSocket ConnectionManager
+│   └── main.py                       # Application entrypoint, lifespan & CORS
+│
+├── bridge/                           # Host-side USB hardware telemetry clients
+│   ├── base.py                       # BaseTelemetryBridge ABC
+│   └── serial_bridge.py              # ESP32 COM-port -> FastAPI bridge
 │
 ├── ml/
 │   ├── saved_models/
-│   │   ├── isolation_forest.joblib# Serialized Isolation Forest model
-│   │   ├── scaler.joblib          # Serialized RobustScaler
-│   │   └── model_metadata.json    # Calibrated thresholds and bounds
+│   │   ├── isolation_forest.joblib   # Serialized Isolation Forest model
+│   │   ├── scaler.joblib             # Serialized RobustScaler
+│   │   └── model_metadata.json       # Calibrated thresholds and bounds
 │   ├── src/
-│   │   ├── data_generator.py      # Physiological telemetry synthesizer
-│   │   └── feature_extraction.py  # Rolling metrics, trends, and ECG peak detector
-│   ├── train.py                   # Standalone CLI training script
-│   └── evaluate.py                # Standalone evaluation & latency benchmark
+│   │   ├── data_generator.py         # Physiological telemetry synthesizer
+│   │   └── feature_extraction.py     # Rolling metrics, trends, and ECG peak detector
+│   ├── train.py                      # Standalone CLI training script
+│   └── evaluate.py                   # Standalone evaluation & latency benchmark
 │
-├── tests/
-│   └── test_predictions.py       # Pytest unit and integration test suite
+├── tools/
+│   ├── ecg_analysis/                 # Offline ECG logs, CSV converters & plotters
+│   └── workflow/                     # Project progress tracker & spreadsheets
 │
-├── .gitignore                     # Git hygiene configuration
-├── requirements.txt               # Pinned Python package dependencies
-└── README.md                      # Documentation
+├── tests/                            # Isolated pytest unit & integration test suite
+├── Dockerfile                        # Railway production container (app/ + ml/)
+├── .dockerignore
+├── railway.json
+├── Procfile
+├── .python-version
+├── requirements.txt                  # Pinned Python package dependencies
+└── README.md                         # Documentation
 ```
 
 ---
@@ -200,5 +230,5 @@ In your Vercel project (**Settings → Environment Variables**), set:
 ### 7.3 Streaming ESP32 USB Telemetry to Railway
 Set `API_URL=https://<your-service>.up.railway.app/api/readings` (and optionally `DEVICE_AUTH_TOKEN`) in `server/.env`, or pass `--api-url` directly:
 ```bash
-python serial_bridge.py --port COM5 --baud 115200
+python bridge/serial_bridge.py --port COM5 --baud 115200
 ```

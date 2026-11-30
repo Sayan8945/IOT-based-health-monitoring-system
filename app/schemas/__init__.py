@@ -6,7 +6,7 @@ from app.schemas.health_reading import (
     ReadingIngestResponse,
     SensorStatusIn,
 )
-from app.schemas.prediction import PredictionResponse
+from app.schemas.prediction import PredictionResponse, TelemetryEvaluationRequest
 
 __all__ = [
     "DeviceOut",
@@ -15,4 +15,5 @@ __all__ = [
     "PredictionResponse",
     "ReadingIngestResponse",
     "SensorStatusIn",
+    "TelemetryEvaluationRequest",
 ]

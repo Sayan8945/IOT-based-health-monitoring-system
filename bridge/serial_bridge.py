@@ -11,7 +11,8 @@ Supported serial line formats:
   3. JSON object per line: ``{"ecg": 2259, "heart_rate": 74, "spo2": 98.5, "temperature": 36.8}``.
 
 Usage:
-    python serial_bridge.py --port COM5 --baud 115200
+    python bridge/serial_bridge.py --port COM5 --baud 115200
+    python -m bridge.serial_bridge --port COM5 --baud 115200
 """
 
 from __future__ import annotations
@@ -30,12 +31,13 @@ import httpx
 import numpy as np
 from scipy import signal
 
-_SERVER_ROOT = str(Path(__file__).resolve().parent)
+_SERVER_ROOT = str(Path(__file__).resolve().parent.parent)
 if _SERVER_ROOT not in sys.path:
     sys.path.insert(0, _SERVER_ROOT)
 
 from app.core.config import get_settings
 from app.models.serial_sample import SerialSample
+from bridge.base import BaseTelemetryBridge
 
 DEFAULT_API_URL = "http://127.0.0.1:8000/api/readings"
 
@@ -261,6 +263,8 @@ def normalize_readings_url(raw_url: str) -> str:
             else "https://"
         )
         cleaned = f"{scheme}{cleaned}"
+    if cleaned.endswith(("/api/readings/latest", "/api/readings/history")):
+        cleaned = cleaned.rsplit("/", 1)[0]
     if "/api/" not in cleaned:
         cleaned = f"{cleaned}/api/readings"
     return cleaned
@@ -273,7 +277,7 @@ def derive_status_url(readings_api_url: str, device_id: str) -> str:
     return f"{base}/api/devices/{device_id}/status"
 
 
-class SerialTelemetryBridge:
+class SerialTelemetryBridge(BaseTelemetryBridge):
     """Buffers serial samples into HealthReadingIn batches and posts them to FastAPI."""
 
     def __init__(

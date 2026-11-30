@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from serial_bridge import (
+from bridge.serial_bridge import (
     SerialTelemetryBridge,
     derive_status_url,
     detect_leads_connected,

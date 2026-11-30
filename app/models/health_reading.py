@@ -6,9 +6,11 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.models.base import BaseDocumentModel
+
 
 @dataclass
-class VitalsDocument:
+class VitalsDocument(BaseDocumentModel):
     """MongoDB document representation for a vitals_records telemetry entry."""
 
     device_id: str = "ESP32_001"
@@ -89,7 +91,7 @@ class VitalsDocument:
 
 
 @dataclass
-class AlertDocument:
+class AlertDocument(BaseDocumentModel):
     """MongoDB document representation for an alerts collection entry."""
 
     device_id: str
