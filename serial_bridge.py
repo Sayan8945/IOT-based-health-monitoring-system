@@ -20,14 +20,21 @@ import argparse
 import collections
 import json
 import os
+import sys
 import time
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Sequence
 
 import httpx
 import numpy as np
 from scipy import signal
+
+_SERVER_ROOT = str(Path(__file__).resolve().parent)
+if _SERVER_ROOT not in sys.path:
+    sys.path.insert(0, _SERVER_ROOT)
+
+from app.models.serial_sample import SerialSample
 
 try:
     import serial
@@ -37,22 +44,6 @@ except ImportError:  # pragma: no cover - guarded for import-safe unit testing
     list_ports = None
 
 SERIAL_SILENCE_TIMEOUT_SEC = 2.5
-
-
-@dataclass
-class SerialSample:
-    """Normalized reading extracted from one serial line."""
-
-    ecg_values: List[float] = field(default_factory=list)
-    leads_off_marker: bool = False
-    explicit_leads_connected: Optional[bool] = None
-    explicit_ecg_connected: Optional[bool] = None
-    heart_rate: Optional[float] = None
-    spo2: Optional[float] = None
-    temperature: Optional[float] = None
-    pulse_ox_connected: Optional[bool] = None
-    temp_probe_connected: Optional[bool] = None
-    device_id: Optional[str] = None
 
 
 def _coerce_float(value: Any) -> Optional[float]:
@@ -250,9 +241,27 @@ def resolve_serial_port(requested_port: str) -> str:
     raise RuntimeError("No serial COM ports detected.")
 
 
+def normalize_readings_url(raw_url: str) -> str:
+    """Normalize a local or remote Railway base URL into a full /api/readings URL."""
+    cleaned = raw_url.strip().rstrip("/")
+    if not cleaned:
+        return "http://127.0.0.1:8000/api/readings"
+    if not cleaned.startswith(("http://", "https://")):
+        scheme = (
+            "http://"
+            if cleaned.startswith(("localhost", "127.0.0.1", "0.0.0.0"))
+            else "https://"
+        )
+        cleaned = f"{scheme}{cleaned}"
+    if "/api/" not in cleaned:
+        cleaned = f"{cleaned}/api/readings"
+    return cleaned
+
+
 def derive_status_url(readings_api_url: str, device_id: str) -> str:
     """Derive /api/devices/{device_id}/status URL from the /api/readings URL."""
-    base = readings_api_url.split("/api/", 1)[0].rstrip("/")
+    normalized = normalize_readings_url(readings_api_url)
+    base = normalized.split("/api/", 1)[0].rstrip("/")
     return f"{base}/api/devices/{device_id}/status"
 
 
@@ -429,13 +438,14 @@ def run_bridge(args: argparse.Namespace) -> None:
             "pyserial is not installed. Run: .\\.venv\\Scripts\\pip.exe install pyserial"
         )
 
+    api_url = normalize_readings_url(args.api_url)
     headers: Dict[str, str] = {}
     token = args.device_token or os.getenv("DEVICE_AUTH_TOKEN", "").strip()
     if token:
         headers["X-Device-Token"] = token
 
     bridge = SerialTelemetryBridge(
-        api_url=args.api_url,
+        api_url=api_url,
         device_id=args.device_id,
         device_token=token,
         batch_size=args.batch_size,
@@ -447,7 +457,7 @@ def run_bridge(args: argparse.Namespace) -> None:
     batches_sent = 0
     offline_notified = False
 
-    with httpx.Client(timeout=5.0) as client:
+    with httpx.Client(timeout=max(1.0, args.timeout)) as client:
         while True:
             try:
                 port_name = resolve_serial_port(args.port)
@@ -455,7 +465,7 @@ def run_bridge(args: argparse.Namespace) -> None:
                 if not offline_notified and not args.dry_run:
                     post_offline_status(
                         client,
-                        args.api_url,
+                        api_url,
                         bridge.active_device_id,
                         headers,
                         f"ESP32 USB port unavailable ({exc})",
@@ -467,7 +477,7 @@ def run_bridge(args: argparse.Namespace) -> None:
 
             try:
                 print(
-                    f"[serial-bridge] Opening {port_name} @ {args.baud} baud -> {args.api_url}",
+                    f"[serial-bridge] Opening {port_name} @ {args.baud} baud -> {api_url}",
                     flush=True,
                 )
                 with serial.Serial(port_name, args.baud, timeout=0.5) as ser:
@@ -487,7 +497,7 @@ def run_bridge(args: argparse.Namespace) -> None:
                                 if not args.dry_run:
                                     post_offline_status(
                                         client,
-                                        args.api_url,
+                                        api_url,
                                         bridge.active_device_id,
                                         headers,
                                         f"No serial telemetry on {port_name} for {SERIAL_SILENCE_TIMEOUT_SEC:.1f}s",
@@ -511,7 +521,7 @@ def run_bridge(args: argparse.Namespace) -> None:
                         else:
                             try:
                                 resp = client.post(
-                                    args.api_url, json=payload, headers=headers
+                                    api_url, json=payload, headers=headers
                                 )
                                 if resp.status_code == 200:
                                     body = resp.json()
@@ -541,7 +551,7 @@ def run_bridge(args: argparse.Namespace) -> None:
                 if not offline_notified and not args.dry_run:
                     post_offline_status(
                         client,
-                        args.api_url,
+                        api_url,
                         bridge.active_device_id,
                         headers,
                         f"ESP32 USB disconnected ({port_name})",
@@ -562,8 +572,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--baud", type=int, default=115200, help="Serial baud rate")
     parser.add_argument(
         "--api-url",
-        default="http://127.0.0.1:8000/api/readings",
-        help="FastAPI telemetry ingestion URL",
+        default=os.getenv("API_URL", "http://127.0.0.1:8000/api/readings"),
+        help="FastAPI backend base URL or /api/readings endpoint (or set API_URL env var)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=10.0,
+        help="HTTP request timeout in seconds for local or remote Railway ingestion",
     )
     parser.add_argument("--device-id", default="ESP32_001", help="ESP32 device ID")
     parser.add_argument("--device-token", default="", help="Optional X-Device-Token")
