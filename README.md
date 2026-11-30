@@ -170,5 +170,34 @@ uvicorn app.main:app --reload --port 8000
   }
   ```
 
-* **`GET /`**  
-  Service health check.
+* **`GET /`** / **`GET /api/health`**  
+  Service health check returning database connectivity (`connected` | `in-memory`), ML status, and active WebSocket client count.
+
+---
+
+## 7. Production Deployment (Railway + Vercel)
+
+This backend includes `Dockerfile`, `.dockerignore`, `railway.json`, `Procfile`, and `.python-version` (`3.11`) for one-click deployment on **Railway**, paired with the React dashboard deployed on **Vercel**.
+
+### 7.1 Railway Backend Setup
+1. Create a new Railway service connected to the backend GitHub repository (`Sayan8945/IOT-based-health-monitoring-system`).
+2. Railway automatically builds using `Dockerfile` (Python 3.11 slim, single async Uvicorn worker so in-memory WebSocket state remains consistent) and checks `GET /api/health`.
+3. Configure **Railway Service Variables**:
+   - `MONGODB_URI`: MongoDB Atlas connection string (`mongodb+srv://...`) — optional; falls back to in-memory if omitted
+   - `MONGODB_DB_NAME`: `smarthealth_iot`
+   - `DEVICE_AUTH_TOKEN`: Secret token required in `X-Device-Token` for `POST /api/readings` and `POST /api/devices/*`
+   - `WS_AUTH_TOKEN`: Optional WebSocket token matching `VITE_WS_TOKEN` on Vercel
+   - `CORS_ORIGINS`: `https://vitalmonitor.vercel.app` (defaults to `vitalmonitor.vercel.app`, `*.vercel.app` previews, and localhost Vite dev servers when unset)
+
+### 7.2 Vercel Dashboard Environment Variables
+In your Vercel project (**Settings → Environment Variables**), set:
+- `VITE_API_BASE_URL=https://<your-service>.up.railway.app`
+- `VITE_ENABLE_DEMO_FALLBACK=false`
+- *(Optional)* `VITE_WS_TOKEN=<matching WS_AUTH_TOKEN>`
+
+`buildWebSocketUrl()` automatically upgrades `https://` to `wss://<your-service>.up.railway.app/ws/health`. Trigger a Vercel redeploy after saving variables so Vite bundles the new values.
+
+### 7.3 Streaming ESP32 USB Telemetry to Railway
+```bash
+python serial_bridge.py --port COM5 --baud 115200 --api-url https://<your-service>.up.railway.app/api/readings --device-token "<your DEVICE_AUTH_TOKEN>"
+```
