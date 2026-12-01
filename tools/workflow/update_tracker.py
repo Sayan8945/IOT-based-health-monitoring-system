@@ -20,7 +20,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
-import xlsxwriter
+import openpyxl
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 WORKFLOW_DIR = Path(__file__).resolve().parent
 ROOT_DIR = WORKFLOW_DIR.parent.parent
@@ -165,10 +167,45 @@ def check_database() -> str:
 
 def check_models_and_schemas() -> str:
     checks = [
+        has_python_code("app/models/base.py"),
         has_python_code("app/models/device.py"),
         has_python_code("app/models/health_reading.py"),
+        has_python_code("app/models/serial_sample.py"),
+        has_python_code("app/models/settings.py"),
         has_python_code("app/schemas/device.py"),
         has_python_code("app/schemas/health_reading.py"),
+        has_python_code("app/schemas/prediction.py"),
+    ]
+    return group_status(checks)
+
+
+def check_serial_bridge() -> str:
+    checks = [
+        has_python_code("bridge/base.py"),
+        has_python_code("bridge/serial_bridge.py"),
+        has_python_code("bridge/__init__.py"),
+        has_python_tests("tests/test_serial_bridge.py"),
+    ]
+    return group_status(checks)
+
+
+def check_railway_deployment() -> str:
+    checks = [
+        file_nonempty("Dockerfile"),
+        file_nonempty(".dockerignore"),
+        file_nonempty("railway.json"),
+        file_nonempty("Procfile"),
+        file_nonempty(".python-version"),
+        has_python_tests("tests/test_production_config.py"),
+    ]
+    return group_status(checks)
+
+
+def check_models_and_abcs() -> str:
+    checks = [
+        has_python_code("app/models/base.py"),
+        has_python_code("tests/conftest.py"),
+        has_python_tests("tests/test_models.py"),
     ]
     return group_status(checks)
 
@@ -224,6 +261,9 @@ def check_device_reading_tests() -> str:
     checks = [
         has_python_tests("tests/test_devices.py"),
         has_python_tests("tests/test_readings.py"),
+        has_python_tests("tests/test_models.py"),
+        has_python_tests("tests/test_production_config.py"),
+        has_python_tests("tests/test_serial_bridge.py"),
     ]
     return group_status(checks)
 
@@ -232,8 +272,8 @@ def check_readme_updated() -> str:
     text = _read_text("README.md")
     if not text:
         return "To Do"
-    has_new_endpoints = bool(re.search(r"/api/devices|/api/readings|/ws", text))
-    has_env_docs = bool(re.search(r"\.env|MONGODB", text))
+    has_new_endpoints = bool(re.search(r"/api/devices|/api/readings|/api/health|/ws", text))
+    has_env_docs = bool(re.search(r"\.env|MONGODB|API_URL", text))
     return group_status([has_new_endpoints, has_env_docs])
 
 
@@ -264,8 +304,8 @@ def build_items() -> List[Tuple[int, str, str, str, str, str]]:
          "Run the 4 collected ECG samples through the ML pipeline to verify peak detection, RMS, and scores (model currently uses synthetic data).",
          lambda: check_real_samples_ml_test(manual), "ml/evaluate.py, ml/src/feature_extraction.py"),
         (8, "Setup & Security", "Add environment config & database packages",
-         "Populate .env.example, load settings in config.py, and add MongoDB driver (pymongo[srv]) to requirements.txt.",
-         check_env_and_packages, ".env.example, app/core/config.py, requirements.txt"),
+         "Populate .env.example, load settings in config.py/models/settings.py, and add MongoDB driver (pymongo[srv]) + certifi to requirements.txt.",
+         check_env_and_packages, ".env.example, app/core/config.py, app/models/settings.py, requirements.txt"),
         (9, "Setup & Security", "Protect API with device keys",
          "Add API key/token checks so only authorized ESP32 devices and dashboard clients can send or read data.",
          check_security, "app/core/security.py, app/core/__init__.py"),
@@ -273,8 +313,8 @@ def build_items() -> List[Tuple[int, str, str, str, str, str]]:
          "Set up the MongoDB Atlas connection and create database collections and indexes for devices, health readings, and alerts.",
          check_database, "app/database/connection.py, app/database/collections.py, app/database/__init__.py"),
         (11, "Database", "Define data formats for saving records",
-         "Define what a Device record and a Health Reading record look like in MongoDB and in API requests/responses.",
-         check_models_and_schemas, "app/models/device.py, app/models/health_reading.py, app/schemas/device.py, app/schemas/health_reading.py"),
+         "Define all @dataclass domain/MongoDB models (with BaseDocumentModel ABC) and Pydantic request/response schemas.",
+         check_models_and_schemas, "app/models/*, app/schemas/*"),
         (12, "Backend & ML", "Build Device registration & status APIs",
          "Create endpoints to register ESP32 devices, list them, and track when each device was last online.",
          check_devices_api, "app/api/devices.py"),
@@ -293,12 +333,21 @@ def build_items() -> List[Tuple[int, str, str, str, str, str]]:
         (17, "Backend & ML", "Connect all routes in main server file",
          "Wire MongoDB startup/shutdown, device & reading routers, WebSockets, package exports, and config-based CORS into main.py.",
          check_main_wiring, "app/main.py, app/api/__init__.py, app/services/__init__.py"),
-        (18, "Testing & Docs", "Write tests for devices & readings",
-         "Add automated tests covering device management, saving readings, alerts, and live WebSocket updates.",
-         check_device_reading_tests, "tests/test_devices.py, tests/test_readings.py, tests/__init__.py"),
+        (18, "Testing & Docs", "Write tests for devices, models & readings",
+         "Add isolated pytest suites covering device management, models/ABCs, Railway config, serial bridge, and WebSockets.",
+         check_device_reading_tests, "tests/test_devices.py, tests/test_readings.py, tests/test_models.py, tests/test_production_config.py, tests/test_serial_bridge.py"),
         (19, "Testing & Docs", "Update root README instructions",
-         "Update root README.md with .env setup, MongoDB steps, new API/WebSocket endpoints, and accurate folder paths.",
+         "Update root README.md with .env setup, Railway/Vercel deployment, API endpoints, and accurate folder paths.",
          check_readme_updated, "README.md"),
+        (20, "Hardware Bridge", "ESP32 USB serial-to-FastAPI bridge",
+         "Stream ESP32 COM-port telemetry to local or Railway /api/readings with per-sensor state detection and BaseTelemetryBridge ABC.",
+         check_serial_bridge, "bridge/base.py, bridge/serial_bridge.py, bridge/__init__.py"),
+        (21, "Deployment", "Railway production container & CORS/TLS",
+         "Configure Python 3.11 Dockerfile, railway.json healthchecks, spec-compliant CORS, certifi TLS, and .dockerignore exclusions.",
+         check_railway_deployment, "Dockerfile, .dockerignore, railway.json, Procfile, .python-version"),
+        (22, "Architecture", "Consolidate dataclasses, ABCs & test isolation",
+         "Group all @dataclass models under app/models/, enforce BaseDocumentModel ABC, and isolate pytest from .env credentials.",
+         check_models_and_abcs, "app/models/base.py, app/models/*, tests/conftest.py"),
     ]
 
     return [(num, area, title, desc, fn(), loc) for num, area, title, desc, fn, loc in specs]
@@ -312,88 +361,171 @@ def write_csv(items: List[Tuple[int, str, str, str, str, str]]) -> None:
 
 
 def write_xlsx(items: List[Tuple[int, str, str, str, str, str]], updated_date: str) -> None:
-    wb = xlsxwriter.Workbook(str(XLSX_PATH))
+    wb = openpyxl.Workbook()
 
-    title_fmt = wb.add_format({"bold": True, "font_size": 15, "font_color": "#1F4E78"})
-    subtitle_fmt = wb.add_format({"italic": True, "font_size": 10, "font_color": "#595959"})
-    section_fmt = wb.add_format({"bold": True, "font_size": 11, "font_color": "#1F4E78", "bottom": 1, "bottom_color": "#1F4E78"})
-    header_fmt = wb.add_format({
-        "bold": True, "font_size": 11, "font_color": "#FFFFFF",
-        "bg_color": "#1F4E78", "border": 1, "align": "center", "valign": "vcenter", "text_wrap": True
-    })
-    cell_fmt = wb.add_format({"border": 1, "valign": "vcenter", "text_wrap": True, "font_size": 10})
-    center_fmt = wb.add_format({"border": 1, "valign": "vcenter", "align": "center", "text_wrap": True, "font_size": 10})
-    bold_fmt = wb.add_format({"border": 1, "valign": "vcenter", "bold": True, "text_wrap": True, "font_size": 10})
+    thin_side = Side(style="thin", color="BFBFBF")
+    border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
 
-    status_formats = {
-        "Done": wb.add_format({"border": 1, "valign": "vcenter", "align": "center", "bold": True, "bg_color": "#E2EFDA", "font_color": "#274E13", "font_size": 10}),
-        "In Progress": wb.add_format({"border": 1, "valign": "vcenter", "align": "center", "bold": True, "bg_color": "#FFE699", "font_color": "#9C6500", "font_size": 10}),
-        "To Do": wb.add_format({"border": 1, "valign": "vcenter", "align": "center", "bold": True, "bg_color": "#D9E1F2", "font_color": "#1F4E78", "font_size": 10}),
+    title_font = Font(bold=True, size=15, color="1F4E78")
+    subtitle_font = Font(italic=True, size=10, color="595959")
+    section_font = Font(bold=True, size=11, color="1F4E78")
+    header_font = Font(bold=True, size=11, color="FFFFFF")
+    header_fill = PatternFill(fill_type="solid", start_color="1F4E78", end_color="1F4E78")
+
+    cell_font = Font(size=10)
+    bold_font = Font(bold=True, size=10)
+    wrap_left = Alignment(vertical="center", horizontal="left", wrap_text=True)
+    wrap_center = Alignment(vertical="center", horizontal="center", wrap_text=True)
+
+    status_styles = {
+        "Done": (
+            PatternFill(fill_type="solid", start_color="E2EFDA", end_color="E2EFDA"),
+            Font(bold=True, size=10, color="274E13"),
+        ),
+        "In Progress": (
+            PatternFill(fill_type="solid", start_color="FFE699", end_color="FFE699"),
+            Font(bold=True, size=10, color="9C6500"),
+        ),
+        "To Do": (
+            PatternFill(fill_type="solid", start_color="D9E1F2", end_color="D9E1F2"),
+            Font(bold=True, size=10, color="1F4E78"),
+        ),
     }
 
     # Sheet 1: Checklist
-    ws = wb.add_worksheet("Checklist")
-    ws.freeze_panes(1, 0)
-    ws.autofilter(0, 0, len(items), len(HEADERS) - 1)
+    ws = wb.active
+    ws.title = "Checklist"
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(HEADERS))}{len(items) + 1}"
 
-    col_widths = [6, 18, 36, 58, 14, 42]
-    ws.set_row(0, 26)
-    for c, (h, w) in enumerate(zip(HEADERS, col_widths)):
-        ws.write(0, c, h, header_fmt)
-        ws.set_column(c, c, w)
+    col_widths = [6, 18, 36, 58, 14, 44]
+    ws.row_dimensions[1].height = 26
+    for c, (h, w) in enumerate(zip(HEADERS, col_widths), start=1):
+        cell = ws.cell(row=1, column=c, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.border = border
+        cell.alignment = wrap_center
+        ws.column_dimensions[get_column_letter(c)].width = w
 
-    for r_idx, row in enumerate(items, start=1):
-        ws.set_row(r_idx, 38)
-        ws.write(r_idx, 0, row[0], center_fmt)
-        ws.write(r_idx, 1, row[1], cell_fmt)
-        ws.write(r_idx, 2, row[2], bold_fmt)
-        ws.write(r_idx, 3, row[3], cell_fmt)
-        ws.write(r_idx, 4, row[4], status_formats.get(row[4], status_formats["To Do"]))
-        ws.write(r_idx, 5, row[5], cell_fmt)
+    for r_idx, row in enumerate(items, start=2):
+        ws.row_dimensions[r_idx].height = 38
+        for c_idx, val in enumerate(row, start=1):
+            cell = ws.cell(row=r_idx, column=c_idx, value=val)
+            cell.border = border
+            if c_idx == 1:
+                cell.font = cell_font
+                cell.alignment = wrap_center
+            elif c_idx == 3:
+                cell.font = bold_font
+                cell.alignment = wrap_left
+            elif c_idx == 5:
+                fill, font = status_styles.get(val, status_styles["To Do"])
+                cell.fill = fill
+                cell.font = font
+                cell.alignment = wrap_center
+            else:
+                cell.font = cell_font
+                cell.alignment = wrap_left
 
     # Sheet 2: Overview
-    ws_ov = wb.add_worksheet("Overview")
-    ws_ov.set_column(0, 0, 28)
-    ws_ov.set_column(1, 4, 14)
+    ws_ov = wb.create_sheet("Overview")
+    ws_ov.column_dimensions["A"].width = 28
+    for col in ("B", "C", "D", "E"):
+        ws_ov.column_dimensions[col].width = 14
 
-    ws_ov.write(0, 0, "SmartHealth IoT Health Monitoring - Simple Project Tracker", title_fmt)
-    ws_ov.write(1, 0, f"Auto-checked on: {updated_date} | Generated by tools/workflow/update_tracker.py", subtitle_fmt)
+    ws_ov["A1"] = "SmartHealth IoT Health Monitoring - Simple Project Tracker"
+    ws_ov["A1"].font = title_font
+    ws_ov["A2"] = f"Auto-checked on: {updated_date} | Generated by tools/workflow/update_tracker.py"
+    ws_ov["A2"].font = subtitle_font
 
-    ws_ov.write(3, 0, "Overall Progress", section_fmt)
-    ws_ov.write(4, 0, "Status", header_fmt)
-    ws_ov.write(4, 1, "Count", header_fmt)
-    ws_ov.write(5, 0, "Done", status_formats["Done"])
-    ws_ov.write_formula(5, 1, f'=COUNTIF(Checklist!E2:E{len(items)+1}, "Done")', center_fmt)
-    ws_ov.write(6, 0, "In Progress", status_formats["In Progress"])
-    ws_ov.write_formula(6, 1, f'=COUNTIF(Checklist!E2:E{len(items)+1}, "In Progress")', center_fmt)
-    ws_ov.write(7, 0, "To Do", status_formats["To Do"])
-    ws_ov.write_formula(7, 1, f'=COUNTIF(Checklist!E2:E{len(items)+1}, "To Do")', center_fmt)
-    ws_ov.write(8, 0, "Total Items", bold_fmt)
-    ws_ov.write_formula(8, 1, "=SUM(B6:B8)", bold_fmt)
+    section_border = Border(bottom=Side(style="thin", color="1F4E78"))
+    ws_ov["A4"] = "Overall Progress"
+    ws_ov["A4"].font = section_font
+    ws_ov["A4"].border = section_border
 
-    ws_ov.write(10, 0, "Progress by Area", section_fmt)
-    ws_ov.write(11, 0, "Area", header_fmt)
-    ws_ov.write(11, 1, "Done", header_fmt)
-    ws_ov.write(11, 2, "In Progress", header_fmt)
-    ws_ov.write(11, 3, "To Do", header_fmt)
-    ws_ov.write(11, 4, "Total", header_fmt)
+    for c_idx, label in enumerate(("Status", "Count"), start=1):
+        cell = ws_ov.cell(row=5, column=c_idx, value=label)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.border = border
+        cell.alignment = wrap_center
+
+    for r_offset, status_name in enumerate(("Done", "In Progress", "To Do"), start=6):
+        fill, font = status_styles[status_name]
+        s_cell = ws_ov.cell(row=r_offset, column=1, value=status_name)
+        s_cell.fill = fill
+        s_cell.font = font
+        s_cell.border = border
+        s_cell.alignment = wrap_center
+
+        c_cell = ws_ov.cell(
+            row=r_offset,
+            column=2,
+            value=f'=COUNTIF(Checklist!E2:E{len(items) + 1}, "{status_name}")',
+        )
+        c_cell.font = cell_font
+        c_cell.border = border
+        c_cell.alignment = wrap_center
+
+    tot_label = ws_ov.cell(row=9, column=1, value="Total Items")
+    tot_label.font = bold_font
+    tot_label.border = border
+    tot_label.alignment = wrap_left
+    tot_val = ws_ov.cell(row=9, column=2, value="=SUM(B6:B8)")
+    tot_val.font = bold_font
+    tot_val.border = border
+    tot_val.alignment = wrap_center
+
+    ws_ov["A11"] = "Progress by Area"
+    ws_ov["A11"].font = section_font
+    ws_ov["A11"].border = section_border
+
+    for c_idx, label in enumerate(("Area", "Done", "In Progress", "To Do", "Total"), start=1):
+        cell = ws_ov.cell(row=12, column=c_idx, value=label)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.border = border
+        cell.alignment = wrap_center
 
     areas = list(dict.fromkeys(row[1] for row in items))
-    for idx, area in enumerate(areas, start=12):
-        ws_ov.write(idx, 0, area, cell_fmt)
-        ws_ov.write_formula(idx, 1, f'=COUNTIFS(Checklist!B2:B{len(items)+1}, A{idx+1}, Checklist!E2:E{len(items)+1}, "Done")', center_fmt)
-        ws_ov.write_formula(idx, 2, f'=COUNTIFS(Checklist!B2:B{len(items)+1}, A{idx+1}, Checklist!E2:E{len(items)+1}, "In Progress")', center_fmt)
-        ws_ov.write_formula(idx, 3, f'=COUNTIFS(Checklist!B2:B{len(items)+1}, A{idx+1}, Checklist!E2:E{len(items)+1}, "To Do")', center_fmt)
-        ws_ov.write_formula(idx, 4, f"=SUM(B{idx+1}:D{idx+1})", center_fmt)
+    for idx, area in enumerate(areas, start=13):
+        a_cell = ws_ov.cell(row=idx, column=1, value=area)
+        a_cell.font = cell_font
+        a_cell.border = border
+        a_cell.alignment = wrap_left
 
-    tot_row = 12 + len(areas)
-    ws_ov.write(tot_row, 0, "Total", bold_fmt)
-    ws_ov.write_formula(tot_row, 1, f"=SUM(B13:B{tot_row})", bold_fmt)
-    ws_ov.write_formula(tot_row, 2, f"=SUM(C13:C{tot_row})", bold_fmt)
-    ws_ov.write_formula(tot_row, 3, f"=SUM(D13:D{tot_row})", bold_fmt)
-    ws_ov.write_formula(tot_row, 4, f"=SUM(E13:E{tot_row})", bold_fmt)
+        for col_offset, status_name in enumerate(("Done", "In Progress", "To Do"), start=2):
+            f_cell = ws_ov.cell(
+                row=idx,
+                column=col_offset,
+                value=f'=COUNTIFS(Checklist!B2:B{len(items) + 1}, A{idx}, Checklist!E2:E{len(items) + 1}, "{status_name}")',
+            )
+            f_cell.font = cell_font
+            f_cell.border = border
+            f_cell.alignment = wrap_center
 
-    wb.close()
+        sum_cell = ws_ov.cell(row=idx, column=5, value=f"=SUM(B{idx}:D{idx})")
+        sum_cell.font = cell_font
+        sum_cell.border = border
+        sum_cell.alignment = wrap_center
+
+    tot_row = 13 + len(areas)
+    t_cell = ws_ov.cell(row=tot_row, column=1, value="Total")
+    t_cell.font = bold_font
+    t_cell.border = border
+    t_cell.alignment = wrap_left
+    for c_idx, col_letter in enumerate(("B", "C", "D", "E"), start=2):
+        cell = ws_ov.cell(
+            row=tot_row,
+            column=c_idx,
+            value=f"=SUM({col_letter}13:{col_letter}{tot_row - 1})",
+        )
+        cell.font = bold_font
+        cell.border = border
+        cell.alignment = wrap_center
+
+    wb.save(str(XLSX_PATH))
 
 
 def write_txt(items: List[Tuple[int, str, str, str, str, str]], updated_date: str) -> None:
