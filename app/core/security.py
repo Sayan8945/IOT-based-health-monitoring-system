@@ -34,3 +34,21 @@ def verify_ws_token(token: Optional[str]) -> bool:
     if not expected:
         return True
     return bool(token and secrets.compare_digest(token, expected))
+
+
+def verify_admin_token(
+    x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
+) -> None:
+    """Validate optional dashboard operator token for patient/database mutations.
+
+    When ``ADMIN_API_TOKEN`` is unset/empty, prototype dashboard routes remain accessible.
+    """
+    expected = get_settings().admin_api_token
+    if not expected:
+        return
+
+    if not x_admin_token or not secrets.compare_digest(x_admin_token, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-Admin-Token header",
+        )

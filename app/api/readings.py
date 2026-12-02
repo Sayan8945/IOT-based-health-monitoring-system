@@ -46,10 +46,11 @@ async def ingest_reading(
 )
 async def get_latest_reading(
     device_id: Optional[str] = Query(default=None, description="Optional filter by device ID"),
+    patient_id: Optional[str] = Query(default=None, description="Optional filter by patient ID"),
     service: ReadingService = Depends(get_reading_service),
 ) -> Dict[str, Any]:
     """Retrieve the latest ingested telemetry payload."""
-    latest = await service.fetch_latest(device_id=device_id)
+    latest = await service.fetch_latest(device_id=device_id, patient_id=patient_id)
     if latest is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -66,10 +67,11 @@ async def get_latest_reading(
 async def get_reading_history(
     limit: int = Query(default=50, ge=1, le=500, description="Maximum number of records to return"),
     device_id: Optional[str] = Query(default=None, description="Optional filter by device ID"),
+    patient_id: Optional[str] = Query(default=None, description="Optional filter by patient ID"),
     service: ReadingService = Depends(get_reading_service),
 ) -> Dict[str, Any]:
     """Retrieve recent telemetry snapshots from MongoDB or in-memory cache."""
-    records = await service.fetch_history(limit=limit, device_id=device_id)
+    records = await service.fetch_history(limit=limit, device_id=device_id, patient_id=patient_id)
     return {
         "count": len(records),
         "readings": records,
@@ -84,10 +86,11 @@ async def get_reading_history(
 async def get_alerts(
     limit: int = Query(default=50, ge=1, le=500, description="Maximum number of alerts to return"),
     device_id: Optional[str] = Query(default=None, description="Optional filter by device ID"),
+    patient_id: Optional[str] = Query(default=None, description="Optional filter by patient ID"),
     service: ReadingService = Depends(get_reading_service),
 ) -> Dict[str, Any]:
     """Retrieve recent clinical threshold and ML anomaly alerts."""
-    alerts = await service.fetch_alerts(limit=limit, device_id=device_id)
+    alerts = await service.fetch_alerts(limit=limit, device_id=device_id, patient_id=patient_id)
     return {
         "count": len(alerts),
         "alerts": alerts,

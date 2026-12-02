@@ -22,9 +22,10 @@ class Settings:
     api_url: str = "http://127.0.0.1:8000/api/readings"
     mongodb_uri: str = ""
     mongodb_db_name: str = "smarthealth_iot"
-    mongodb_ttl_days: int = 30
+    mongodb_ttl_days: int = 15
     mongodb_timeout_ms: int = 5000
     device_auth_token: str = ""
+    admin_api_token: str = ""
     ws_auth_token: str = ""
     cors_origins: Tuple[str, ...] = DEFAULT_CORS_ORIGINS
     cors_origin_regex: str = DEFAULT_CORS_ORIGIN_REGEX

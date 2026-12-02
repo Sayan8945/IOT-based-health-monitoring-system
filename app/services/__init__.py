@@ -1,9 +1,10 @@
 """Server business logic and analytical services."""
 
 from app.services.alert_service import AlertService
+from app.services.patient_service import PatientService
 from app.services.reading_service import ReadingService
 
-__all__ = ["AlertService", "PredictionService", "ReadingService"]
+__all__ = ["AlertService", "PatientService", "PredictionService", "ReadingService"]
 
 
 def __getattr__(name: str):

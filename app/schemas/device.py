@@ -23,6 +23,7 @@ class DeviceOut(BaseModel):
     device_id: str
     patient_name: Optional[str] = None
     patient_id: Optional[str] = None
+    active_session_id: Optional[str] = None
     location: Optional[str] = None
     firmware_version: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)

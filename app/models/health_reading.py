@@ -14,6 +14,9 @@ class VitalsDocument(BaseDocumentModel):
     """MongoDB document representation for a vitals_records telemetry entry."""
 
     device_id: str = "ESP32_001"
+    patient_id: Optional[str] = None
+    patient_name: Optional[str] = None
+    session_id: Optional[str] = None
     device_status: str = "online"
     timestamp: str = ""
     latency_ms: float = 0.0
@@ -43,6 +46,9 @@ class VitalsDocument(BaseDocumentModel):
         leads_connected = bool(ws_payload.get("leads_connected", True))
         known_keys = {
             "device_id",
+            "patient_id",
+            "patient_name",
+            "session_id",
             "device_status",
             "timestamp",
             "latency_ms",
@@ -63,6 +69,9 @@ class VitalsDocument(BaseDocumentModel):
         extra = {k: v for k, v in ws_payload.items() if k not in known_keys}
         return cls(
             device_id=str(ws_payload.get("device_id", "ESP32_001")),
+            patient_id=ws_payload.get("patient_id"),
+            patient_name=ws_payload.get("patient_name"),
+            session_id=ws_payload.get("session_id"),
             device_status=str(ws_payload.get("device_status", "online")),
             timestamp=str(ws_payload.get("timestamp", "")),
             latency_ms=float(ws_payload.get("latency_ms", 0.0)),
@@ -96,6 +105,9 @@ class AlertDocument(BaseDocumentModel):
 
     device_id: str
     timestamp: str
+    patient_id: Optional[str] = None
+    patient_name: Optional[str] = None
+    session_id: Optional[str] = None
     severity: str = "warning"
     category: str = "Vitals"
     message: str = ""
@@ -115,7 +127,8 @@ def serialize_mongo_doc(doc: Dict[str, Any]) -> Dict[str, Any]:
         elif key == "created_at":
             continue
         elif isinstance(value, datetime):
-            clean[key] = value.isoformat()
+            dt = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+            clean[key] = dt.isoformat()
         else:
             clean[key] = value
     return clean
@@ -134,6 +147,9 @@ def build_alert_documents(
     timestamp_iso: str,
     alerts: List[Dict[str, str]],
     created_at: datetime | None = None,
+    patient_id: Optional[str] = None,
+    patient_name: Optional[str] = None,
+    session_id: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Build MongoDB documents for the alerts collection."""
     ts = created_at or datetime.now(timezone.utc)
@@ -141,6 +157,9 @@ def build_alert_documents(
         AlertDocument(
             device_id=device_id,
             timestamp=timestamp_iso,
+            patient_id=patient_id,
+            patient_name=patient_name,
+            session_id=session_id,
             severity=alert.get("severity", "warning"),
             category=alert.get("category", "Vitals"),
             message=alert.get("message", ""),
