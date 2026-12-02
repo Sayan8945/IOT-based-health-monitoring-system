@@ -210,6 +210,54 @@ def test_ws_token_auth_when_configured(client, monkeypatch):
         assert websocket.receive_json() == {"type": "pong"}
 
 
+def test_health_exposes_configured_thresholds(client):
+    """GET /api/health returns configured vital thresholds aligned with AlertService."""
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    thresholds = res.json().get("thresholds")
+    assert thresholds == {
+        "hr_low": 60.0,
+        "hr_high": 100.0,
+        "spo2_warning": 95.0,
+        "spo2_critical": 90.0,
+        "temp_low": 35.5,
+        "temp_high": 37.5,
+    }
+
+
+def test_continuous_ema_baseline_prevents_batch_step_jumps(client):
+    """Sequential ADC batches share a continuous EMA baseline instead of per-chunk mean shifts."""
+    baseline_batch = [1950] * 50
+    spike_batch = [1950] * 20 + [2900] * 5 + [1950] * 25
+
+    client.post(
+        "/api/readings",
+        json={
+            "device_id": "ESP32_CONT",
+            "heart_rate": 75.0,
+            "spo2": 98.0,
+            "temperature": 36.7,
+            "ecg_samples": baseline_batch,
+        },
+    )
+    client.post(
+        "/api/readings",
+        json={
+            "device_id": "ESP32_CONT",
+            "heart_rate": 75.0,
+            "spo2": 98.0,
+            "temperature": 36.7,
+            "ecg_samples": spike_batch,
+        },
+    )
+
+    latest = client.get("/api/readings/latest?device_id=ESP32_CONT").json()
+    ecg_mv = latest["ecg_samples"]
+    # First resting samples in spike_batch must remain tightly centered near 0.0 mV
+    assert abs(ecg_mv[0]) < 0.02
+    assert ecg_mv[22] > 0.65
+
+
 def test_partial_disconnected_sensors_and_device_offline_broadcast(client):
     """Partial/disconnected sensors are accepted and /status broadcasts immediate offline state."""
     with client.websocket_connect("/ws/health") as websocket:
