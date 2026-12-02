@@ -69,18 +69,11 @@ def clear_memory_devices() -> None:
     _memory_devices.clear()
 
 
-@router.post(
-    "/register",
-    response_model=DeviceOut,
-    status_code=status.HTTP_200_OK,
-    dependencies=[Depends(verify_device_token)],
-    summary="Register or update an ESP32 hardware node",
-)
-async def register_device(
+async def _upsert_device_record(
     payload: DeviceRegisterIn,
-    db_manager: DatabaseManager = Depends(get_db_manager),
+    db_manager: DatabaseManager,
 ) -> DeviceOut:
-    """Register a device in MongoDB (or in-memory fallback) without erasing bound fields."""
+    """Shared device upsert helper preserving bound patient metadata on omitted fields."""
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
     doc = build_device_document(
@@ -133,6 +126,36 @@ async def register_device(
     else:
         existing.update(update_fields)
     return DeviceOut(**serialize_mongo_doc(_memory_devices[payload.device_id]))
+
+
+@router.post(
+    "",
+    response_model=DeviceOut,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(verify_admin_token)],
+    summary="Add or update a hardware node from the dashboard UI",
+)
+async def add_device_from_dashboard(
+    payload: DeviceRegisterIn,
+    db_manager: DatabaseManager = Depends(get_db_manager),
+) -> DeviceOut:
+    """Register or update an ESP32 hardware node from the web console."""
+    return await _upsert_device_record(payload, db_manager)
+
+
+@router.post(
+    "/register",
+    response_model=DeviceOut,
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(verify_device_token)],
+    summary="Register or update an ESP32 hardware node",
+)
+async def register_device(
+    payload: DeviceRegisterIn,
+    db_manager: DatabaseManager = Depends(get_db_manager),
+) -> DeviceOut:
+    """Register a device in MongoDB (or in-memory fallback) without erasing bound fields."""
+    return await _upsert_device_record(payload, db_manager)
 
 
 @router.get(

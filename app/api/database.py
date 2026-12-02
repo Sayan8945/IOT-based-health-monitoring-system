@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional
+import re
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 from fastapi import APIRouter, Depends, Query
 
@@ -36,6 +37,113 @@ _COLLECTION_TIME_KEY: Dict[str, str] = {
     VITALS_COLLECTION: "timestamp",
     ALERTS_COLLECTION: "timestamp",
 }
+
+_PATIENT_MATCH_FIELDS: Dict[str, Tuple[str, ...]] = {
+    PATIENTS_COLLECTION: ("patient_id", "name", "ward", "bed", "active_session_id"),
+    DEVICES_COLLECTION: ("patient_id", "patient_name", "location", "active_session_id"),
+    VITALS_COLLECTION: ("patient_id", "patient_name", "session_id"),
+    ALERTS_COLLECTION: ("patient_id", "patient_name", "session_id"),
+}
+
+_DEVICE_MATCH_FIELDS: Dict[str, Tuple[str, ...]] = {
+    PATIENTS_COLLECTION: ("device_id", "ward", "bed"),
+    DEVICES_COLLECTION: ("device_id", "location", "firmware_version", "status", "patient_name"),
+    VITALS_COLLECTION: ("device_id", "ecg_signal_quality", "device_status"),
+    ALERTS_COLLECTION: ("device_id", "category", "severity"),
+}
+
+_SEARCH_MATCH_FIELDS: Dict[str, Tuple[str, ...]] = {
+    PATIENTS_COLLECTION: (
+        "patient_id",
+        "name",
+        "ward",
+        "bed",
+        "device_id",
+        "active_session_id",
+        "status",
+    ),
+    DEVICES_COLLECTION: (
+        "device_id",
+        "patient_id",
+        "patient_name",
+        "location",
+        "firmware_version",
+        "active_session_id",
+        "status",
+    ),
+    VITALS_COLLECTION: (
+        "device_id",
+        "patient_id",
+        "patient_name",
+        "session_id",
+        "ecg_signal_quality",
+        "device_status",
+    ),
+    ALERTS_COLLECTION: (
+        "device_id",
+        "patient_id",
+        "patient_name",
+        "session_id",
+        "severity",
+        "category",
+        "message",
+    ),
+}
+
+
+def _token_clauses(raw: Optional[str], fields: Sequence[str]) -> List[Dict[str, Any]]:
+    if not raw or not raw.strip():
+        return []
+    clauses: List[Dict[str, Any]] = []
+    for token in raw.strip().split():
+        escaped = re.escape(token)
+        clauses.append(
+            {
+                "$or": [
+                    {field: {"$regex": escaped, "$options": "i"}}
+                    for field in fields
+                ]
+            }
+        )
+    return clauses
+
+
+def _build_mongo_audit_query(
+    collection: str,
+    device_id: Optional[str],
+    patient_id: Optional[str],
+    search: Optional[str],
+) -> Dict[str, Any]:
+    clauses: List[Dict[str, Any]] = []
+    clauses.extend(_token_clauses(device_id, _DEVICE_MATCH_FIELDS[collection]))
+    clauses.extend(_token_clauses(patient_id, _PATIENT_MATCH_FIELDS[collection]))
+    clauses.extend(_token_clauses(search, _SEARCH_MATCH_FIELDS[collection]))
+    if not clauses:
+        return {}
+    if len(clauses) == 1:
+        return clauses[0]
+    return {"$and": clauses}
+
+
+def _matches_tokens(doc: Dict[str, Any], raw: Optional[str], fields: Sequence[str]) -> bool:
+    if not raw or not raw.strip():
+        return True
+    haystack = " ".join(str(doc.get(f) or "") for f in fields).lower()
+    return all(tok in haystack for tok in raw.strip().lower().split())
+
+
+def _matches_memory_audit(
+    collection: str,
+    doc: Dict[str, Any],
+    device_id: Optional[str],
+    patient_id: Optional[str],
+    search: Optional[str],
+) -> bool:
+    return (
+        _matches_tokens(doc, device_id, _DEVICE_MATCH_FIELDS[collection])
+        and _matches_tokens(doc, patient_id, _PATIENT_MATCH_FIELDS[collection])
+        and _matches_tokens(doc, search, _SEARCH_MATCH_FIELDS[collection])
+    )
 
 
 async def _count_collection_docs(col: Any) -> int:
@@ -160,16 +268,18 @@ async def get_database_records(
     limit: int = Query(default=25, ge=1, le=200),
     device_id: Optional[str] = Query(default=None),
     patient_id: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None),
     db_manager: DatabaseManager = Depends(get_db_manager),
 ) -> Dict[str, Any]:
-    """Return newest records from MongoDB or in-memory fallback with sanitized ECG arrays."""
+    """Return newest records from MongoDB or in-memory fallback with partial/relatable filters."""
     db = db_manager.database
     if db is not None:
-        query: Dict[str, Any] = {}
-        if device_id and device_id.strip():
-            query["device_id"] = device_id.strip()
-        if patient_id and patient_id.strip():
-            query["patient_id"] = patient_id.strip()
+        query = _build_mongo_audit_query(
+            collection=collection,
+            device_id=device_id,
+            patient_id=patient_id,
+            search=search,
+        )
 
         sort_key = _COLLECTION_SORT_FIELD[collection]
         cursor = db[collection].find(query).sort(sort_key, -1).limit(limit)
@@ -189,16 +299,15 @@ async def get_database_records(
         raw_records = [serialize_mongo_doc(d) for d in get_memory_devices().values()]
         raw_records.sort(key=lambda d: str(d.get("last_seen") or ""), reverse=True)
     elif collection == VITALS_COLLECTION:
-        raw_records = reading_service.get_history(limit=limit)
+        raw_records = reading_service.get_history(limit=max(limit, 100))
     else:
-        raw_records = await reading_service.fetch_alerts(limit=limit)
+        raw_records = await reading_service.fetch_alerts(limit=max(limit, 100))
 
-    if device_id and device_id.strip():
-        target_dev = device_id.strip()
-        raw_records = [r for r in raw_records if r.get("device_id") == target_dev]
-    if patient_id and patient_id.strip():
-        target_pat = patient_id.strip()
-        raw_records = [r for r in raw_records if r.get("patient_id") == target_pat]
+    raw_records = [
+        r
+        for r in raw_records
+        if _matches_memory_audit(collection, r, device_id, patient_id, search)
+    ]
 
     records = [_sanitize_audit_doc(collection, doc) for doc in raw_records[:limit]]
     return {
