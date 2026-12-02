@@ -156,6 +156,25 @@ class PatientService:
                 doc["active_session_id"] = None
                 doc["updated_at"] = now
 
+    async def _generate_next_bed(self, db: Any, ward: str) -> str:
+        """Pick the lowest unused B-XX bed number within the target ward."""
+        if db is not None:
+            cursor = get_patients_collection(db).find({"status": "active"})
+            docs = await cursor.to_list(length=500)
+        else:
+            docs = [d for d in self._memory_patients.values() if d.get("status") == "active"]
+
+        used_beds = {
+            str(d.get("bed") or "").strip().upper()
+            for d in docs
+            if str(d.get("ward") or "").strip().lower() == ward.strip().lower()
+        }
+        for idx in range(1, 1000):
+            candidate = f"B-{idx:02d}"
+            if candidate not in used_beds:
+                return candidate
+        return f"B-{len(used_beds) + 1:02d}"
+
     async def register_patient(self, payload: PatientRegisterIn) -> Dict[str, Any]:
         """Create a new patient record and optionally bind an ESP32 hardware node."""
         db = self._db_manager.database
@@ -170,13 +189,15 @@ class PatientService:
                 detail=f"Patient '{patient_id}' already exists",
             )
 
+        ward = payload.ward or "Ward 1"
+        bed = payload.bed or await self._generate_next_bed(db=db, ward=ward)
         session_id = generate_session_id(now=now) if payload.device_id else None
         doc = build_patient_document(
             patient_id=patient_id,
             name=payload.name,
             age=payload.age,
-            ward=payload.ward,
-            bed=payload.bed,
+            ward=ward,
+            bed=bed,
             device_id=payload.device_id,
             active_session_id=session_id,
             status="active",
@@ -201,7 +222,7 @@ class PatientService:
                 device_id=payload.device_id,
                 patient_id=patient_id,
                 patient_name=payload.name,
-                location=self._format_location(payload.ward, payload.bed),
+                location=self._format_location(ward, bed),
                 active_session_id=session_id,
                 now=now,
             )
@@ -231,16 +252,24 @@ class PatientService:
                 docs = [d for d in docs if d.get("status") == status_filter]
 
         if search and search.strip():
-            needle = search.strip().lower()
-            docs = [
-                d
-                for d in docs
-                if needle in str(d.get("patient_id", "")).lower()
-                or needle in str(d.get("name", "")).lower()
-                or needle in str(d.get("ward", "")).lower()
-                or needle in str(d.get("bed", "")).lower()
-                or needle in str(d.get("device_id") or "").lower()
-            ]
+            tokens = search.strip().lower().split()
+            filtered: List[Dict[str, Any]] = []
+            for d in docs:
+                haystack = " ".join(
+                    str(d.get(k) or "")
+                    for k in (
+                        "patient_id",
+                        "name",
+                        "ward",
+                        "bed",
+                        "device_id",
+                        "active_session_id",
+                        "status",
+                    )
+                ).lower()
+                if all(tok in haystack for tok in tokens):
+                    filtered.append(d)
+            docs = filtered
 
         docs.sort(
             key=lambda d: (

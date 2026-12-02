@@ -23,20 +23,28 @@ class PatientRegisterIn(BaseModel):
     )
     name: str = Field(..., min_length=1, max_length=120, description="Patient full name")
     age: int = Field(..., ge=0, le=130, description="Patient age in years")
-    ward: str = Field(..., min_length=1, max_length=64, description="Hospital ward / unit")
-    bed: str = Field(..., min_length=1, max_length=32, description="Bed number / bay")
+    ward: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Optional hospital ward / unit (auto-assigned if omitted)",
+    )
+    bed: Optional[str] = Field(
+        default=None,
+        max_length=32,
+        description="Optional bed number / bay (auto-generated if omitted)",
+    )
     device_id: Optional[str] = Field(
         default=None,
         max_length=64,
         description="Optional ESP32 hardware node to bind immediately",
     )
 
-    @field_validator("patient_id", "device_id", mode="before")
+    @field_validator("patient_id", "ward", "bed", "device_id", mode="before")
     @classmethod
     def normalize_optional_ids(cls, value: Optional[str]) -> Optional[str]:
         return _clean_optional_str(value)
 
-    @field_validator("name", "ward", "bed", mode="before")
+    @field_validator("name", mode="before")
     @classmethod
     def strip_required_text(cls, value: str) -> str:
         if isinstance(value, str):
