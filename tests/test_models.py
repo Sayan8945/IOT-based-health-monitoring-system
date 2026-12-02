@@ -15,11 +15,13 @@ from app.models import (
     AlertDocument,
     BaseDocumentModel,
     DeviceDocument,
+    PatientDocument,
     SerialSample,
     Settings,
     VitalsDocument,
     build_alert_documents,
     build_device_document,
+    build_patient_document,
     build_vitals_document,
     serialize_mongo_doc,
 )
@@ -33,10 +35,10 @@ def test_reexport_identity_and_dataclass_membership():
     assert BridgeSerialSample is SerialSample
     assert ConfigSettings is Settings
 
-    for cls in (SerialSample, Settings, DeviceDocument, VitalsDocument, AlertDocument):
+    for cls in (SerialSample, Settings, DeviceDocument, PatientDocument, VitalsDocument, AlertDocument):
         assert dataclasses.is_dataclass(cls)
 
-    for doc_cls in (DeviceDocument, VitalsDocument, AlertDocument):
+    for doc_cls in (DeviceDocument, PatientDocument, VitalsDocument, AlertDocument):
         assert issubclass(doc_cls, BaseDocumentModel)
 
     assert issubclass(SerialTelemetryBridge, BaseTelemetryBridge)
