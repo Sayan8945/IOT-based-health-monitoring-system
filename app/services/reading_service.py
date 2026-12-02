@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import logging
+import statistics
 import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Deque, Dict, List, Optional
@@ -57,6 +58,7 @@ class ReadingService:
         self._alerts_history: Deque[Dict[str, Any]] = collections.deque(
             maxlen=settings.telemetry_history_maxlen
         )
+        self._ecg_baselines: Dict[str, float] = {}
         self._latest_payload: Optional[Dict[str, Any]] = None
 
     @classmethod
@@ -70,6 +72,7 @@ class ReadingService:
         """Clear in-memory telemetry and alert caches (primarily for isolated tests)."""
         self._history.clear()
         self._alerts_history.clear()
+        self._ecg_baselines.clear()
         self._latest_payload = None
 
     @property
@@ -180,6 +183,46 @@ class ReadingService:
         mean_adc = sum(float(val) for val in samples) / len(samples)
         counts_per_mv = max(1.0, effective_adc_max / effective_mv_range)
         return [round((float(val) - mean_adc) / counts_per_mv, 4) for val in samples]
+
+    def normalize_device_ecg(
+        self,
+        device_id: str,
+        samples: List[float],
+        adc_max: Optional[int] = None,
+        mv_range: Optional[float] = None,
+    ) -> List[float]:
+        """Normalize raw ADC counts using a continuous per-device EMA baseline.
+
+        Eliminates 0.5s batch-boundary step jumps by seeding from the batch median
+        and clamping outlier QRS excursions during baseline adaptation.
+        """
+        if not samples:
+            return []
+
+        float_samples = [float(val) for val in samples]
+        if max(abs(val) for val in float_samples) <= 5.0:
+            return [round(val, 4) for val in float_samples]
+
+        cfg = get_settings()
+        effective_adc_max = adc_max if adc_max is not None else cfg.ecg_adc_max
+        effective_mv_range = mv_range if mv_range is not None else cfg.ecg_mv_range
+        counts_per_mv = max(1.0, effective_adc_max / effective_mv_range)
+
+        batch_median = float(statistics.median(float_samples))
+        baseline = self._ecg_baselines.get(device_id)
+        if baseline is None or abs(batch_median - baseline) > 0.35 * effective_adc_max:
+            baseline = batch_median
+
+        alpha = 0.015
+        max_step = 0.4 * counts_per_mv
+        normalized: List[float] = []
+        for val in float_samples:
+            normalized.append(round((val - baseline) / counts_per_mv, 4))
+            delta = max(-max_step, min(max_step, val - baseline))
+            baseline += alpha * delta
+
+        self._ecg_baselines[device_id] = baseline
+        return normalized
 
     @staticmethod
     def compute_signal_quality(leads_connected: bool, ecg_mv: List[float]) -> str:
@@ -384,7 +427,7 @@ class ReadingService:
         """Process an incoming ESP32 reading, broadcast to WebSockets, and persist to MongoDB."""
         t_start = time.perf_counter()
         leads_connected = reading.resolved_leads_connected
-        ecg_mv = self.normalize_ecg_samples(reading.ecg_samples)
+        ecg_mv = self.normalize_device_ecg(reading.device_id, reading.ecg_samples)
         signal_quality = self.compute_signal_quality(leads_connected, ecg_mv)
         timestamp_iso = reading.timestamp or datetime.now(timezone.utc).isoformat()
 
