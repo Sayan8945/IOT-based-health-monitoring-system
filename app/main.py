@@ -98,6 +98,7 @@ def create_app() -> FastAPI:
     @application.get("/api/health", tags=["Health Check"])
     async def root():
         """Server status health check."""
+        cfg = get_settings()
         db_connected = get_db_manager().is_connected
         return {
             "status": "healthy",
@@ -106,6 +107,14 @@ def create_app() -> FastAPI:
             "database": "connected" if db_connected else "in-memory",
             "ml_ready": PredictionService is not None,
             "ws_clients": get_ws_manager().active_count,
+            "thresholds": {
+                "hr_low": cfg.hr_low_threshold,
+                "hr_high": cfg.hr_high_threshold,
+                "spo2_warning": cfg.spo2_warning_threshold,
+                "spo2_critical": cfg.spo2_critical_threshold,
+                "temp_low": cfg.temp_low_threshold,
+                "temp_high": cfg.temp_high_threshold,
+            },
         }
 
     return application
