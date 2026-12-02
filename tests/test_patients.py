@@ -187,6 +187,24 @@ def test_patient_registration_reassignment_and_discharge_in_memory(client):
     assert bad_assign.status_code == 409
 
 
+    # Register patient omitting Ward and Bed -> defaults to Ward 1 + sequential B-01 / B-02
+    res_auto_1 = client.post(
+        "/api/patients",
+        json={"name": "Auto One", "age": 33},
+    )
+    assert res_auto_1.status_code == 201
+    assert res_auto_1.json()["ward"] == "Ward 1"
+    assert res_auto_1.json()["bed"] == "B-01"
+
+    res_auto_2 = client.post(
+        "/api/patients",
+        json={"name": "Auto Two", "age": 29},
+    )
+    assert res_auto_2.status_code == 201
+    assert res_auto_2.json()["ward"] == "Ward 1"
+    assert res_auto_2.json()["bed"] == "B-02"
+
+
 def test_longitudinal_patient_isolation_with_mongodb_and_websocket(client):
     """Vitals and alerts stamp patient_id/session_id and isolate cleanly across reassignments."""
     fake_db = _FakeAsyncDatabase()

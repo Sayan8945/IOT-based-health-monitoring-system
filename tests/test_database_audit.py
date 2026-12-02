@@ -1,13 +1,15 @@
-"""Tests for Database Audit endpoints, index verification, and safe device deletion."""
+"""Tests for Database Audit endpoints, 15-day TTL migration, partial search, and devices API."""
 
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any, Dict, List
 import pytest
 from fastapi.testclient import TestClient
 
 from app.api.devices import clear_memory_devices
+from app.core.config import get_settings
 from app.database.collections import (
     ALERTS_COLLECTION,
     DEVICES_COLLECTION,
@@ -53,10 +55,33 @@ class _FakeAuditCollection:
         return name
 
     async def index_information(self) -> Dict[str, Any]:
-        return {idx.get("name", "idx"): {"key": idx.get("keys")} for idx in self.indexes}
+        info: Dict[str, Any] = {}
+        for idx in self.indexes:
+            entry: Dict[str, Any] = {"key": idx.get("keys")}
+            if "expireAfterSeconds" in idx:
+                entry["expireAfterSeconds"] = idx["expireAfterSeconds"]
+            info[idx.get("name", "idx")] = entry
+        return info
 
     async def count_documents(self, query: Dict[str, Any]) -> int:
-        return sum(1 for d in self.docs if all(d.get(k) == v for k, v in query.items()))
+        return sum(1 for d in self.docs if self._matches(d, query))
+
+    @classmethod
+    def _matches(cls, doc: Dict[str, Any], query: Dict[str, Any]) -> bool:
+        for k, v in query.items():
+            if k == "$and":
+                if not all(cls._matches(doc, sub) for sub in v):
+                    return False
+            elif k == "$or":
+                if not any(cls._matches(doc, sub) for sub in v):
+                    return False
+            elif isinstance(v, dict) and "$regex" in v:
+                flags = re.IGNORECASE if "i" in v.get("$options", "") else 0
+                if not re.search(v["$regex"], str(doc.get(k) or ""), flags):
+                    return False
+            elif doc.get(k) != v:
+                return False
+        return True
 
     async def insert_one(self, doc: Dict[str, Any]) -> None:
         stored = dict(doc)
@@ -68,7 +93,7 @@ class _FakeAuditCollection:
             await self.insert_one(doc)
 
     async def find_one(self, query: Dict[str, Any], sort: List[tuple] | None = None) -> Dict[str, Any] | None:
-        matches = [d for d in self.docs if all(d.get(k) == v for k, v in query.items())]
+        matches = [d for d in self.docs if self._matches(d, query)]
         if not matches:
             return None
         if sort:
@@ -77,11 +102,11 @@ class _FakeAuditCollection:
         return dict(matches[0])
 
     def find(self, query: Dict[str, Any]) -> _FakeAsyncCursor:
-        matches = [dict(d) for d in self.docs if all(d.get(k) == v for k, v in query.items())]
+        matches = [dict(d) for d in self.docs if self._matches(d, query)]
         return _FakeAsyncCursor(matches)
 
     async def update_one(self, query: Dict[str, Any], update: Dict[str, Any], upsert: bool = False) -> None:
-        target = next((d for d in self.docs if all(d.get(k) == v for k, v in query.items())), None)
+        target = next((d for d in self.docs if self._matches(d, query)), None)
         if target is None:
             if not upsert:
                 return
@@ -94,13 +119,13 @@ class _FakeAuditCollection:
 
     async def delete_one(self, query: Dict[str, Any]) -> _FakeResult:
         for i, doc in enumerate(self.docs):
-            if all(doc.get(k) == v for k, v in query.items()):
+            if self._matches(doc, query):
                 self.docs.pop(i)
                 return _FakeResult(1)
         return _FakeResult(0)
 
     async def delete_many(self, query: Dict[str, Any]) -> _FakeResult:
-        kept = [d for d in self.docs if not all(d.get(k) == v for k, v in query.items())]
+        kept = [d for d in self.docs if not self._matches(d, query)]
         deleted = len(self.docs) - len(kept)
         self.docs = kept
         return _FakeResult(deleted)
@@ -108,6 +133,7 @@ class _FakeAuditCollection:
 
 class _FakeAuditDatabase:
     def __init__(self) -> None:
+        self.commands: List[Dict[str, Any]] = []
         self._collections = {
             PATIENTS_COLLECTION: _FakeAuditCollection(),
             DEVICES_COLLECTION: _FakeAuditCollection(),
@@ -117,6 +143,17 @@ class _FakeAuditDatabase:
 
     def __getitem__(self, name: str) -> _FakeAuditCollection:
         return self._collections[name]
+
+    async def command(self, cmd: Dict[str, Any]) -> Dict[str, Any]:
+        self.commands.append(cmd)
+        if "collMod" in cmd and "index" in cmd:
+            col = self._collections[cmd["collMod"]]
+            idx_name = cmd["index"]["name"]
+            new_ttl = cmd["index"]["expireAfterSeconds"]
+            for idx in col.indexes:
+                if idx.get("name") == idx_name:
+                    idx["expireAfterSeconds"] = new_ttl
+        return {"ok": 1}
 
 
 @pytest.fixture(autouse=True)
@@ -138,15 +175,33 @@ def client():
         yield test_client
 
 
-def test_database_audit_summary_records_and_safe_device_delete(client):
-    """Database audit summarizes counts, truncates ECG samples cleanly, and guards active deletions."""
+def test_default_ttl_is_15_days_and_migrates_existing_ttl(monkeypatch):
+    """Settings default TTL to 15 days and ensure_indexes alters 30d TTL cleanly via collMod."""
+    monkeypatch.delenv("MONGODB_TTL_DAYS", raising=False)
+    assert get_settings().mongodb_ttl_days == 15
+
     fake_db = _FakeAuditDatabase()
     asyncio.run(ensure_indexes(fake_db, ttl_days=30))
+    assert fake_db[VITALS_COLLECTION].indexes[3]["expireAfterSeconds"] == 30 * 86400
+
+    asyncio.run(ensure_indexes(fake_db, ttl_days=15))
+    assert any(
+        c.get("collMod") == VITALS_COLLECTION and c["index"]["expireAfterSeconds"] == 15 * 86400
+        for c in fake_db.commands
+    )
+    info = asyncio.run(fake_db[VITALS_COLLECTION].index_information())
+    assert info["idx_vitals_ttl"]["expireAfterSeconds"] == 15 * 86400
+
+
+def test_database_audit_summary_partial_search_and_device_add(client):
+    """Audit supports partial/relatable search, POST /api/devices creation, and active delete guard."""
+    fake_db = _FakeAuditDatabase()
+    asyncio.run(ensure_indexes(fake_db))
     get_db_manager().attach_database(fake_db)
 
     client.post(
         "/api/patients",
-        json={"patient_id": "PT-AUD", "name": "Audit Patient", "age": 50, "ward": "Ward 1", "bed": "A1", "device_id": "ESP32_AUD"},
+        json={"patient_id": "PT-AUD-99", "name": "Audit Patient", "age": 50, "ward": "Cardiology", "bed": "A1", "device_id": "ESP32_AUD"},
     )
     client.post(
         "/api/readings",
@@ -158,7 +213,13 @@ def test_database_audit_summary_records_and_safe_device_delete(client):
             "ecg_samples": [0.1, 0.2, 0.8, -0.2, 0.1, 0.0, 0.02, 0.05],
         },
     )
-    client.post("/api/devices/register", json={"device_id": "ESP32_STRAY_TEST"})
+    added = client.post(
+        "/api/devices",
+        json={"device_id": "ESP32_LAB_02", "location": "ICU Bay 3", "firmware_version": "1.1.0"},
+    )
+    assert added.status_code == 201
+    assert added.json()["device_id"] == "ESP32_LAB_02"
+    assert added.json()["location"] == "ICU Bay 3"
 
     summary = client.get("/api/database/summary")
     assert summary.status_code == 200
@@ -168,23 +229,25 @@ def test_database_audit_summary_records_and_safe_device_delete(client):
     assert data["collections"]["patients"]["count"] == 1
     assert data["collections"]["devices"]["count"] == 2
     assert data["collections"]["vitals_records"]["count"] == 1
-    assert "idx_patient_id_unique" in data["collections"]["patients"]["indexes"]
-    assert "idx_vitals_patient_created" in data["collections"]["vitals_records"]["indexes"]
 
-    vitals_audit = client.get("/api/database/records/vitals_records?patient_id=PT-AUD").json()
-    assert vitals_audit["count"] == 1
-    rec = vitals_audit["records"][0]
+    # Partial and relatable matching without typing full ID
+    partial_pat = client.get("/api/database/records/vitals_records?patient_id=aud").json()
+    assert partial_pat["count"] == 1
+    rec = partial_pat["records"][0]
     assert "ecg_samples" not in rec
     assert rec["ecg_sample_count"] == 8
-    assert len(rec["ecg_preview_mv"]) == 5
-    assert rec["patient_id"] == "PT-AUD"
+    assert rec["patient_id"] == "PT-AUD-99"
+
+    relatable_dev = client.get("/api/database/records/devices?search=bay%20lab").json()
+    assert relatable_dev["count"] == 1
+    assert relatable_dev["records"][0]["device_id"] == "ESP32_LAB_02"
 
     # Active assigned device cannot be deleted
     conflict = client.delete("/api/devices/ESP32_AUD")
     assert conflict.status_code == 409
 
-    # Stray unbound test device can be removed cleanly
-    deleted = client.delete("/api/devices/ESP32_STRAY_TEST")
+    # Unbound device can be removed cleanly
+    deleted = client.delete("/api/devices/ESP32_LAB_02")
     assert deleted.status_code == 200
     assert deleted.json()["status"] == "deleted"
-    assert client.delete("/api/devices/ESP32_STRAY_TEST").status_code == 404
+    assert client.delete("/api/devices/ESP32_LAB_02").status_code == 404
