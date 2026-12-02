@@ -16,6 +16,7 @@ class DeviceDocument(BaseDocumentModel):
     device_id: str
     patient_name: Optional[str] = None
     patient_id: Optional[str] = None
+    active_session_id: Optional[str] = None
     location: Optional[str] = None
     firmware_version: Optional[str] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -33,6 +34,7 @@ def build_device_document(
     device_id: str,
     patient_name: str | None = None,
     patient_id: str | None = None,
+    active_session_id: str | None = None,
     location: str | None = None,
     firmware_version: str | None = None,
     metadata: Dict[str, Any] | None = None,
@@ -46,6 +48,7 @@ def build_device_document(
         device_id=device_id,
         patient_name=patient_name,
         patient_id=patient_id,
+        active_session_id=active_session_id,
         location=location,
         firmware_version=firmware_version,
         metadata=dict(metadata) if metadata else {},

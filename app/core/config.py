@@ -86,6 +86,7 @@ def get_settings() -> Settings:
         mongodb_ttl_days=max(1, _env_int("MONGODB_TTL_DAYS", 30)),
         mongodb_timeout_ms=max(500, _env_int("MONGODB_TIMEOUT_MS", 5000)),
         device_auth_token=os.getenv("DEVICE_AUTH_TOKEN", "").strip(),
+        admin_api_token=os.getenv("ADMIN_API_TOKEN", "").strip(),
         ws_auth_token=os.getenv("WS_AUTH_TOKEN", "").strip(),
         cors_origins=cors_origins,
         cors_origin_regex=cors_origin_regex,

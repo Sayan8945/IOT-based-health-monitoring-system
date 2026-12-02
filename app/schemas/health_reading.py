@@ -123,6 +123,8 @@ class ReadingIngestResponse(BaseModel):
 
     status: str = "success"
     device_id: str
+    patient_id: Optional[str] = None
+    session_id: Optional[str] = None
     timestamp: str
     clients_notified: int
     persisted: bool = False
