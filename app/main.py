@@ -9,10 +9,13 @@ from typing import Any, Dict
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.database import router as database_router
 from app.api.devices import router as devices_router
+from app.api.patients import router as patients_router
 from app.api.readings import router as readings_router
 from app.core.config import Settings, get_settings
 from app.database.connection import get_db_manager
+from app.services.patient_service import PatientService
 from app.services.reading_service import ReadingService
 from app.websocket.manager import get_ws_manager
 
@@ -67,6 +70,7 @@ async def lifespan(app: FastAPI):
     await db_manager.connect()
     if PredictionService is not None:
         PredictionService.get_instance()
+    PatientService.get_instance()
     ReadingService.get_instance()
     get_ws_manager()
     try:
@@ -93,6 +97,8 @@ def create_app() -> FastAPI:
         application.include_router(predictions_router)
     application.include_router(readings_router)
     application.include_router(devices_router)
+    application.include_router(patients_router)
+    application.include_router(database_router)
 
     @application.get("/", tags=["Health Check"])
     @application.get("/api/health", tags=["Health Check"])

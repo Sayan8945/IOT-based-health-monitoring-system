@@ -27,6 +27,7 @@ from app.schemas.health_reading import (
     ReadingIngestResponse,
 )
 from app.services.alert_service import AlertService
+from app.services.patient_service import PatientService
 from app.websocket.manager import ConnectionManager, get_ws_manager
 
 if TYPE_CHECKING:
@@ -87,36 +88,51 @@ class ReadingService:
         return items[:limit]
 
     async def fetch_latest(
-        self, device_id: Optional[str] = None
+        self,
+        device_id: Optional[str] = None,
+        patient_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Retrieve the latest reading from MongoDB if connected, else from memory."""
         db = self._db_manager.database
         if db is not None:
             try:
-                query: Dict[str, Any] = {"device_id": device_id} if device_id else {}
+                query: Dict[str, Any] = {}
+                if device_id:
+                    query["device_id"] = device_id
+                if patient_id:
+                    query["patient_id"] = patient_id
                 doc = await get_vitals_collection(db).find_one(
                     query, sort=[("created_at", -1)]
                 )
-                if doc is not None:
-                    return serialize_mongo_doc(doc)
+                return serialize_mongo_doc(doc) if doc is not None else None
             except Exception as exc:
                 logger.warning("MongoDB latest query failed (%s); falling back to memory.", exc)
 
-        if device_id is None:
+        if device_id is None and patient_id is None:
             return self._latest_payload
         for item in reversed(self._history):
-            if item.get("device_id") == device_id:
-                return item
+            if device_id and item.get("device_id") != device_id:
+                continue
+            if patient_id and item.get("patient_id") != patient_id:
+                continue
+            return item
         return None
 
     async def fetch_history(
-        self, limit: int = 50, device_id: Optional[str] = None
+        self,
+        limit: int = 50,
+        device_id: Optional[str] = None,
+        patient_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Retrieve recent readings from MongoDB if connected, else from memory."""
         db = self._db_manager.database
         if db is not None:
             try:
-                query: Dict[str, Any] = {"device_id": device_id} if device_id else {}
+                query: Dict[str, Any] = {}
+                if device_id:
+                    query["device_id"] = device_id
+                if patient_id:
+                    query["patient_id"] = patient_id
                 cursor = (
                     get_vitals_collection(db)
                     .find(query)
@@ -124,24 +140,35 @@ class ReadingService:
                     .limit(limit)
                 )
                 docs = await cursor.to_list(length=limit)
-                if docs:
-                    return [serialize_mongo_doc(doc) for doc in docs]
+                return [serialize_mongo_doc(doc) for doc in docs]
             except Exception as exc:
                 logger.warning("MongoDB history query failed (%s); falling back to memory.", exc)
 
-        if device_id is None:
+        if device_id is None and patient_id is None:
             return self.get_history(limit=limit)
-        filtered = [item for item in reversed(self._history) if item.get("device_id") == device_id]
+        filtered = [
+            item
+            for item in reversed(self._history)
+            if (not device_id or item.get("device_id") == device_id)
+            and (not patient_id or item.get("patient_id") == patient_id)
+        ]
         return filtered[:limit]
 
     async def fetch_alerts(
-        self, limit: int = 50, device_id: Optional[str] = None
+        self,
+        limit: int = 50,
+        device_id: Optional[str] = None,
+        patient_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """Retrieve recent alerts from MongoDB if connected, else from memory."""
         db = self._db_manager.database
         if db is not None:
             try:
-                query: Dict[str, Any] = {"device_id": device_id} if device_id else {}
+                query: Dict[str, Any] = {}
+                if device_id:
+                    query["device_id"] = device_id
+                if patient_id:
+                    query["patient_id"] = patient_id
                 cursor = (
                     get_alerts_collection(db)
                     .find(query)
@@ -149,14 +176,15 @@ class ReadingService:
                     .limit(limit)
                 )
                 docs = await cursor.to_list(length=limit)
-                if docs:
-                    return [serialize_mongo_doc(doc) for doc in docs]
+                return [serialize_mongo_doc(doc) for doc in docs]
             except Exception as exc:
                 logger.warning("MongoDB alerts query failed (%s); falling back to memory.", exc)
 
         items = list(reversed(self._alerts_history))
         if device_id is not None:
             items = [item for item in items if item.get("device_id") == device_id]
+        if patient_id is not None:
+            items = [item for item in items if item.get("patient_id") == patient_id]
         return items[:limit]
 
     @staticmethod
@@ -329,6 +357,9 @@ class ReadingService:
         prediction: Optional["PredictionResponse"],
         alerts: List[Dict[str, str]],
         processing_latency_ms: float = 0.0,
+        patient_id: Optional[str] = None,
+        patient_name: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Format telemetry + ML inference to match the React useTelemetry.js contract."""
         sensors = reading.resolved_sensors
@@ -350,6 +381,9 @@ class ReadingService:
 
         return {
             "device_id": reading.device_id,
+            "patient_id": patient_id,
+            "patient_name": patient_name,
+            "session_id": session_id,
             "device_status": "online",
             "timestamp": timestamp_iso,
             "latency_ms": round(processing_latency_ms, 1),
@@ -380,6 +414,9 @@ class ReadingService:
         device_id: str,
         timestamp_iso: str,
         alerts: List[Dict[str, str]],
+        patient_id: Optional[str] = None,
+        patient_name: Optional[str] = None,
+        session_id: Optional[str] = None,
     ) -> bool:
         """Persist vitals record, alerts, and device heartbeat to MongoDB if connected."""
         db = self._db_manager.database
@@ -397,6 +434,9 @@ class ReadingService:
                     timestamp_iso=timestamp_iso,
                     alerts=alerts,
                     created_at=now,
+                    patient_id=patient_id,
+                    patient_name=patient_name,
+                    session_id=session_id,
                 )
                 await get_alerts_collection(db).insert_many(alert_docs)
 
@@ -410,6 +450,9 @@ class ReadingService:
                     },
                     "$setOnInsert": {
                         "device_id": device_id,
+                        "patient_id": patient_id,
+                        "patient_name": patient_name,
+                        "active_session_id": session_id,
                         "registered_at": timestamp_iso,
                         "metadata": {},
                     },
@@ -426,6 +469,9 @@ class ReadingService:
     ) -> ReadingIngestResponse:
         """Process an incoming ESP32 reading, broadcast to WebSockets, and persist to MongoDB."""
         t_start = time.perf_counter()
+        patient_id, patient_name, session_id = await PatientService.get_instance().resolve_device_context(
+            reading.device_id
+        )
         leads_connected = reading.resolved_leads_connected
         ecg_mv = self.normalize_device_ecg(reading.device_id, reading.ecg_samples)
         signal_quality = self.compute_signal_quality(leads_connected, ecg_mv)
@@ -450,6 +496,9 @@ class ReadingService:
             prediction=prediction,
             alerts=alerts,
             processing_latency_ms=processing_latency_ms,
+            patient_id=patient_id,
+            patient_name=patient_name,
+            session_id=session_id,
         )
 
         self._history.append(ws_payload)
@@ -458,6 +507,9 @@ class ReadingService:
             self._alerts_history.append(
                 {
                     "device_id": reading.device_id,
+                    "patient_id": patient_id,
+                    "patient_name": patient_name,
+                    "session_id": session_id,
                     "timestamp": timestamp_iso,
                     **alert,
                 }
@@ -469,11 +521,16 @@ class ReadingService:
             device_id=reading.device_id,
             timestamp_iso=timestamp_iso,
             alerts=alerts,
+            patient_id=patient_id,
+            patient_name=patient_name,
+            session_id=session_id,
         )
 
         return ReadingIngestResponse(
             status="success",
             device_id=reading.device_id,
+            patient_id=patient_id,
+            session_id=session_id,
             timestamp=timestamp_iso,
             clients_notified=clients_notified,
             persisted=persisted,
@@ -490,6 +547,9 @@ class ReadingService:
         """Broadcast an immediate hardware online/offline sensor status update."""
         now = datetime.now(timezone.utc)
         timestamp_iso = status_update.timestamp or now.isoformat()
+        patient_id, patient_name, session_id = await PatientService.get_instance().resolve_device_context(
+            device_id
+        )
         sensors = status_update.sensors
         is_offline = status_update.status == "offline"
 
@@ -506,6 +566,9 @@ class ReadingService:
 
         ws_payload: Dict[str, Any] = {
             "device_id": device_id,
+            "patient_id": patient_id,
+            "patient_name": patient_name,
+            "session_id": session_id,
             "device_status": status_update.status,
             "timestamp": timestamp_iso,
             "latency_ms": 0.0,
@@ -532,6 +595,9 @@ class ReadingService:
             self._alerts_history.append(
                 {
                     "device_id": device_id,
+                    "patient_id": patient_id,
+                    "patient_name": patient_name,
+                    "session_id": session_id,
                     "timestamp": timestamp_iso,
                     **alert,
                 }
